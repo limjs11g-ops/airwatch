@@ -320,19 +320,30 @@ def ai_panel(co2, temp, hum, air, wx, head):
     if air and air.get("pm25") is not None:
         facts.append(f"바깥 초미세먼지 {air['pm25']}㎍/㎥ ({pm25_grade(air['pm25'])[0]})")
     facts.append("가장 답답해지기 쉬운 때: 목요일 11시")
-    try:
+    where, model, when = "내 PC 안에서 실행", AI_MODEL, ""
+    try:   # ① 이 웹을 내 컴퓨터에서 켰고 Ollama도 켜져 있으면 → 바로 만듦
         with st.spinner("내 컴퓨터의 AI가 문장을 만드는 중…"):
             text = ai_brief("\n".join(facts))
     except Exception:
         text = None
+    if text is None:   # ② 아니면 → 라즈베리파이 안의 AI가 10분마다 만들어 올린 문장
+        try:
+            b = get(f"briefing?select=*&room_id=eq.1&order=made_at.desc&limit=1")[0]
+            t = datetime.fromisoformat(b["made_at"]).astimezone(KST)
+            if datetime.now(KST) - t < timedelta(minutes=40):
+                text, model, when = b["text"], b.get("model") or "", f" · {t:%H:%M} 기준"
+                where = "라즈베리파이 안에서 실행"
+        except Exception:
+            pass
     if text is None:
-        st.markdown('<div class="aioff">🤖 AI 한 줄 브리핑은 Ollama가 켜진 내 컴퓨터에서 실행할 때만 나와요. '
+        st.markdown('<div class="aioff">🤖 AI 한 줄 브리핑을 준비 중이에요. 라즈베리파이 안의 AI가 10분마다 문장을 만들어 올려요. '
                     '(질문과 데이터가 바깥 AI로 나가지 않게 하려고)</div>', unsafe_allow_html=True)
         return
+    text = text.replace("<", "&lt;")
     st.markdown(f'<div class="ai"><div class="aitop"><b>🤖 AI 한 줄 브리핑</b>'
-                f'<span><span class="tag">내 PC 안에서 실행</span><span class="tag">{AI_MODEL}</span></span></div>'
+                f'<span><span class="tag">{where}</span><span class="tag">{model}</span></span></div>'
                 f'<div class="aibody">{text}</div>'
-                f'<div class="note">숫자는 센서·공공데이터 값 그대로 넣고, 문장만 AI가 만들어요 · 인터넷으로 나가지 않아요</div>'
+                f'<div class="note">숫자는 센서·공공데이터 값 그대로 넣고, 문장만 AI가 만들어요 · 외부 AI 서버로 나가지 않아요{when}</div>'
                 f'</div>', unsafe_allow_html=True)
 
 
