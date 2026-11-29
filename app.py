@@ -61,6 +61,13 @@ st.markdown("""
 .lrow.o {color: #6B7280;} .lrow b {font-size: 12px;}
 .lrow .l {text-align: right; min-width: max-content;} .lrow .r {min-width: max-content;}
 .lrow .gap {min-width: 8px;}
+.ai {border: 2px solid #8B5CF6; border-radius: 18px; padding: 16px 20px; margin: -4px 0 18px;
+     background: linear-gradient(135deg, rgba(139,92,246,.14), rgba(139,92,246,.03));}
+.aitop {display: flex; justify-content: space-between; align-items: center; color: #8B5CF6; font-size: 17px;}
+.tag {font-size: 11px; background: rgba(139,92,246,.18); border-radius: 999px; padding: 3px 10px; margin-left: 6px;}
+.aibody {font-size: 17px; line-height: 1.75; margin: 8px 0 4px;}
+.aioff {border: 1px dashed #9CA3AF; border-radius: 14px; padding: 10px 16px; margin: -4px 0 18px;
+        font-size: 13px; color: #6B7280;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -282,6 +289,53 @@ st.title(f"🪟 {ROOM} 공기 현황")
 st.caption("이산화탄소 센서(SCD41) + 라즈베리파이로 재고, 1분마다 저절로 새로 불러와요.")
 
 
+# ───────── AI 한 줄 브리핑 (내 컴퓨터의 Ollama · 폐쇄형) ─────────
+# 숫자는 코드가 넣고, 문장만 내 컴퓨터 안의 AI가 만든다. 질문·데이터가 바깥 AI 서버로 나가지 않는다.
+OLLAMA = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+AI_MODEL = os.environ.get("AI_MODEL", "qwen3.5:4b")
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def ai_brief(facts):
+    """facts(글) → 2문장 안내. Ollama가 없으면 오류 (스트림릿 클라우드에서는 늘 오류 → 안내 문구)"""
+    prompt = ("너는 강의실 공기 안내판이야. 아래 '주어진 값'만 써서 학생에게 2문장으로 쉽게 알려 줘. "
+              "숫자는 바꾸거나 새로 만들지 말고 그대로 써. 창문을 열지 닫을지는 '판단'을 따라. "
+              "존댓말(~요)로, 영어 쓰지 말고.\n\n주어진 값:\n" + facts)
+    try:
+        r = requests.post(f"{OLLAMA}/api/chat", timeout=(2, 90), json={
+            "model": AI_MODEL, "stream": False, "think": False,
+            "options": {"temperature": 0.2},
+            "messages": [{"role": "user", "content": prompt}]})
+    except requests.RequestException:
+        raise RuntimeError("Ollama 꺼짐")      # 실패는 캐시하지 않음 → Ollama를 켜면 바로 다시 시도
+    r.raise_for_status()
+    return r.json()["message"]["content"].strip()
+
+
+def ai_panel(co2, temp, hum, air, wx, head):
+    facts = [f"판단: {head}", f"실내 이산화탄소 {co2:,}ppm (1,000 넘으면 환기, 800 넘으면 곧 환기)",
+             f"실내 온도 {temp:.1f}℃ (난방 기준 18~20℃)", f"실내 상대습도 {hum:.0f}% (기준 30~80%)"]
+    if wx and wx.get("temp") is not None:
+        facts.append(f"바깥 온도 {wx['temp']:.1f}℃")
+    if air and air.get("pm25") is not None:
+        facts.append(f"바깥 초미세먼지 {air['pm25']}㎍/㎥ ({pm25_grade(air['pm25'])[0]})")
+    facts.append("가장 답답해지기 쉬운 때: 목요일 11시")
+    try:
+        with st.spinner("내 컴퓨터의 AI가 문장을 만드는 중…"):
+            text = ai_brief("\n".join(facts))
+    except Exception:
+        text = None
+    if text is None:
+        st.markdown('<div class="aioff">🤖 AI 한 줄 브리핑은 Ollama가 켜진 내 컴퓨터에서 실행할 때만 나와요. '
+                    '(질문과 데이터가 바깥 AI로 나가지 않게 하려고)</div>', unsafe_allow_html=True)
+        return
+    st.markdown(f'<div class="ai"><div class="aitop"><b>🤖 AI 한 줄 브리핑</b>'
+                f'<span><span class="tag">내 PC 안에서 실행</span><span class="tag">{AI_MODEL}</span></span></div>'
+                f'<div class="aibody">{text}</div>'
+                f'<div class="note">숫자는 센서·공공데이터 값 그대로 넣고, 문장만 AI가 만들어요 · 인터넷으로 나가지 않아요</div>'
+                f'</div>', unsafe_allow_html=True)
+
+
 @st.fragment(run_every="60s")
 def now_panel():
     try:
@@ -311,6 +365,7 @@ def now_panel():
     color, head, sub = judge(r["co2"], air, wx, was_open)
     st.markdown(f'<div class="lamp" style="background:{color}"><h2>{head}</h2><p>{sub}</p></div>',
                 unsafe_allow_html=True)
+    ai_panel(r["co2"], r["temp"], r["hum"], air, wx, head)
 
     st.markdown("**🏫 실내**")
     c1, c2, c3 = st.columns([1.4, 1, 1])
@@ -742,6 +797,63 @@ def pattern_panel():
         st.dataframe(g.dropna(subset=["평균"]).rename(columns={"평균": "평균(ppm)", "최고": "최고(ppm)", "기록": "기록 수"})
                      .drop(columns="넘음"), hide_index=True, width="stretch")
 
+
+# ───────── 위성 지도: 어디서 잰 값인가요 ─────────
+PLACES = {  # 위도, 경도
+    "room": (36.3003, 127.5729),      # 충북도립대 정보관 (지도 검색 좌표)
+    "air": (36.3063, 127.5714),       # 에어코리아 옥천읍 측정소 (옥천읍 시내, 대략)
+    "asos": (36.3720, 127.3721),      # 기상청 대전 관측소(133)
+    "grid": (36.3285, 127.5980),      # 기상청 격자 (71,100) 가운데
+}
+ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+
+
+def map_panel():
+    try:
+        import folium
+        from streamlit_folium import st_folium
+    except Exception:
+        st.info("지도 부품(folium)이 아직 설치되지 않았어요.")
+        return
+    try:
+        r = get("latest?select=*&room_id=eq.1")[0]
+    except Exception:
+        r = None
+    air, _ = outdoor()
+    wide = st.toggle("대전 관측소까지 크게 보기", value=False,
+                     help="지난 날짜 바깥 온도·습도는 옥천에 관측소가 없어 가장 가까운 대전(약 20km) 값을 써요")
+    center, zoom = ((36.335, 127.485), 11) if wide else ((36.303, 127.573), 15)
+    m = folium.Map(location=center, zoom_start=zoom, tiles=None, control_scale=True)
+    folium.TileLayer(ESRI, attr="위성 사진: Esri World Imagery", name="위성").add_to(m)
+
+    lat, lon = PLACES["grid"]
+    d = 0.0225   # 격자 한 칸 5km ≈ 위도 0.045°
+    folium.Rectangle([(lat - d, lon - d * 1.24), (lat + d, lon + d * 1.24)], color="#FBBF24", weight=2,
+                     dash_array="6 6", fill=True, fill_opacity=.12,
+                     tooltip="기상청 격자 (71,100) · 오늘 바깥 온도·습도").add_to(m)
+    pv = air["pm25"] if air else None
+    g, gc = pm25_grade(pv)
+    folium.CircleMarker(PLACES["air"], radius=11, color="white", weight=3, fill=True, fill_color=gc,
+                        fill_opacity=1, tooltip=f"에어코리아 {STATION} 측정소 · 초미세먼지 "
+                        f"{pv if pv is not None else '-'} ({g})").add_to(m)
+    room = f"{ROOM} (우리 센서)"
+    if r:
+        head = judge(r["co2"], air, None)[1]
+        room += f" · 이산화탄소 {r['co2']:,}ppm · {r['temp']:.1f}℃ · {head}"
+    folium.CircleMarker(PLACES["room"], radius=13, color="white", weight=3, fill=True, fill_color="#E85D3A",
+                        fill_opacity=1, tooltip=room).add_to(m)
+    folium.CircleMarker(PLACES["asos"], radius=9, color="white", weight=3, fill=True, fill_color="#F59E0B",
+                        fill_opacity=1, tooltip="기상청 대전 관측소 · 지난 날짜 온도·습도").add_to(m)
+    folium.PolyLine([PLACES["asos"], PLACES["room"]], color="#FBBF24", weight=2, dash_array="8 6",
+                    tooltip="약 20km").add_to(m)
+    st_folium(m, height=420, use_container_width=True, returned_objects=[])
+    st.caption("🟠 우리 센서 · 🟢 미세먼지 측정소 (색 = 등급) · 🟨 오늘 온도·습도 칸(기상청 격자) · "
+               "🟡 지난 날짜 온도·습도(대전 관측소)  \n점에 마우스를 올리면 지금 값이 나와요 · 확대·이동할 수 있어요")
+
+
+st.divider()
+st.subheader("📍 어디서 잰 값인가요")
+map_panel()
 
 st.divider()
 st.subheader("🗓️ 언제 답답해지나 — 요일·시간 패턴")
