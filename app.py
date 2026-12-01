@@ -17,7 +17,7 @@ KST = timezone(timedelta(hours=9))
 ROOM = "정보관 401호"
 
 STATION = "옥천읍"      # 에어코리아 측정소
-NX, NY = 71, 100        # 기상청 격자 (충북 옥천)
+NX, NY = 71, 99         # 기상청 격자 — 정보관 좌표로 계산한 칸 (충북 옥천읍)
 
 OPEN_AT = 1000   # 이 이상이면 열기 (학교보건법 기준)
 WARN_AT = 800    # 이 이상이면 곧 환기
@@ -940,8 +940,9 @@ PLACES = {  # 위도, 경도
     "room": (36.3003, 127.5729),      # 충북도립대 정보관 (지도 검색 좌표)
     "air": (36.3063, 127.5714),       # 에어코리아 옥천읍 측정소 (옥천읍 시내, 대략)
     "asos": (36.3720, 127.3721),      # 기상청 대전 관측소(133)
-    "grid": (36.3285, 127.5980),      # 기상청 격자 (71,100) 가운데
+    "grid": (36.2825, 127.5969),      # 기상청 격자 (71,99) 가운데
 }
+GRID_CELL = [(36.2600, 127.5678), (36.2591, 127.6248), (36.3051, 127.6260), (36.3060, 127.5689)]
 ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 
 
@@ -963,11 +964,9 @@ def map_panel():
     m = folium.Map(location=center, zoom_start=zoom, tiles=None, control_scale=True)
     folium.TileLayer(ESRI, attr="위성 사진: Esri World Imagery", name="위성").add_to(m)
 
-    lat, lon = PLACES["grid"]
-    d = 0.0225   # 격자 한 칸 5km ≈ 위도 0.045°
-    folium.Rectangle([(lat - d, lon - d * 1.24), (lat + d, lon + d * 1.24)], color="#FBBF24", weight=2,
-                     dash_array="6 6", fill=True, fill_opacity=.12,
-                     tooltip="기상청 격자 (71,100) · 오늘 바깥 온도·습도").add_to(m)
+    # 기상청 격자 (71,99) 네 모서리 — 기상청 격자 변환식(람베르트 도법)으로 계산. 우리 강의실이 이 칸 안에 있음
+    folium.Polygon(GRID_CELL, color="#FBBF24", weight=2, dash_array="6 6", fill=True, fill_opacity=.12,
+                   tooltip=f"기상청 격자 ({NX},{NY}) · 오늘 바깥 온도·습도 · 우리 강의실이 들어 있는 5km 칸").add_to(m)
     pv = air["pm25"] if air else None
     g, gc = pm25_grade(pv)
     folium.CircleMarker(PLACES["air"], radius=11, color="white", weight=3, fill=True, fill_color=gc,
