@@ -89,6 +89,10 @@ st.markdown("""
 .tr-r .vl.none {top: -7px; color: #6B7280; font-weight: 500; font-size: 12px;}
 .ax {position: relative; height: 16px; margin: 2px 0 4px 40px; font-size: 10px; color: #6B7280;}
 .ax span {position: absolute; transform: translateX(-50%); white-space: nowrap;}
+.lgbox {border: 1px dashed rgba(128,128,128,.5); border-radius: 12px; padding: 10px 14px; margin: 6px 0 8px;}
+.lgt {font-size: 13px; font-weight: 700; margin-bottom: 4px;}
+.lgg {display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px;}
+.lgi {display: flex; align-items: center; gap: 8px; font-size: 12.5px;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -326,6 +330,23 @@ def cmp_card(title, verdict, sub, body):
     return (f'<div class="card cc"><div class="ct">{title}<span class="vd" style="color:{vc};border-color:{vc}">{v}</span>'
             f'</div><div class="cs">{sub}</div>{body}</div>')
 
+
+def _lg(svg, text):
+    return (f'<div class="lgi"><svg width="44" height="18" viewBox="0 0 44 18">{svg}</svg>'
+            f'<span>{text}</span></div>')
+
+
+CHART_LEGEND = ('<div class="lgbox"><div class="lgt">📖 그래프 읽는 법</div><div class="lgg">'
+                + _lg('<line x1="2" y1="9" x2="42" y2="9" stroke="#E08A00" stroke-width="3"/>',
+                      '<b>실선</b> = 실내 (강의실 센서)')
+                + _lg('<line x1="2" y1="9" x2="42" y2="9" stroke="#E08A00" stroke-width="3" stroke-dasharray="6 5"/>',
+                      '<b>점선</b> = 외부 (옥천 공공데이터)')
+                + _lg('<rect x="2" y="3" width="40" height="12" rx="2" fill="rgba(42,157,143,.35)"/>',
+                      '<b>초록 띠</b> = 학교 기준 (초미세먼지는 15 이하)')
+                + _lg('<line x1="2" y1="9" x2="42" y2="9" stroke="#D64545" stroke-width="2" stroke-dasharray="4 4"/>',
+                      '<b>빨간 점선</b> = 이산화탄소 1,000ppm')
+                + '</div></div>')
+
 SAT20 = 17.3   # 20℃ 공기가 품을 수 있는 최대 물의 양 (g/㎥)
 
 
@@ -388,24 +409,30 @@ def ai_panel(co2, temp, hum, air, wx, head):
             text = ai_brief("\n".join(facts))
     except Exception:
         text = None
+    last = None
     if text is None:   # ② 아니면 → 라즈베리파이 안의 AI가 10분마다 만들어 올린 문장
         try:
             b = get(f"briefing?select=*&room_id=eq.1&order=made_at.desc&limit=1")[0]
             t = datetime.fromisoformat(b["made_at"]).astimezone(KST)
+            last = t
             if datetime.now(KST) - t < timedelta(minutes=40):
                 text, model, when = b["text"], b.get("model") or "", f" · {t:%H:%M} 기준"
                 where = "라즈베리파이 안에서 실행"
         except Exception:
             pass
     if text is None:
-        st.markdown('<div class="aioff">🤖 AI 한 줄 브리핑을 준비 중이에요. 라즈베리파이 안의 AI가 10분마다 문장을 만들어 올려요. '
-                    '(질문과 데이터가 바깥 AI로 나가지 않게 하려고)</div>', unsafe_allow_html=True)
+        why = (f"마지막 문장이 {last:%m월 %d일 %H:%M}에 올라온 뒤 멈췄어요" if last
+               else "라즈베리파이의 Ollama가 아직 문장을 한 번도 올리지 않았어요")
+        st.markdown(f'<div class="aioff">🤖 <b>AI 한 줄 브리핑 · Ollama</b> — {why}.<br>'
+                    '라즈베리파이 안의 Ollama(내 기기 안에서 도는 AI)가 10분마다 문장을 만들어 올려요. '
+                    '질문과 데이터가 바깥 AI 서버로 나가지 않아요.</div>', unsafe_allow_html=True)
         return
     text = text.replace("<", "&lt;")
     st.markdown(f'<div class="ai"><div class="aitop"><b>🤖 AI 한 줄 브리핑</b>'
-                f'<span><span class="tag">{where}</span><span class="tag">{model}</span></span></div>'
+                f'<span><span class="tag">{where}</span><span class="tag">Ollama · {model}</span></span></div>'
                 f'<div class="aibody">{text}</div>'
-                f'<div class="note">숫자는 센서·공공데이터 값 그대로 넣고, 문장만 AI가 만들어요 · 외부 AI 서버로 나가지 않아요{when}</div>'
+                f'<div class="note">Ollama({model}) · 숫자는 센서·공공데이터 값 그대로 넣고, 문장만 AI가 만들어요 · '
+                f'외부 AI 서버로 나가지 않아요{when}</div>'
                 f'</div>', unsafe_allow_html=True)
 
 
@@ -482,9 +509,10 @@ def now_panel():
     if air and air.get("old"):
         pm_sub += f" · {air['time'][-5:]} 값"
     k4.markdown(cmp_card(
-        "초미세먼지 (외부만)", v_pm, pm_sub,
+        "초미세먼지", v_pm, pm_sub,
         track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
-              [("외부", "pt", pv, f"{pv} ㎍/㎥" if pv is not None else "정보 없음", False)])),
+              [("외부", "pt", pv, f"{pv} ㎍/㎥" if pv is not None else "정보 없음", False),
+               ("실내", "none", None, "재지 않아요", True)])),
         unsafe_allow_html=True)
 
     src = []
@@ -779,16 +807,17 @@ def day_chart(day):
               [("외부", "rg", o_h, f"{o_h[0]:.0f} ~ {o_h[1]:.0f}%" if o_h else "기록 없음", False),
                ("실내", "rg", ih, f"{ih[0]:.0f} ~ {ih[1]:.0f}%", False)], fmt=PCT)), unsafe_allow_html=True)
     k4.markdown(cmp_card(
-        "초미세먼지 (외부만)", v_pm, f"창문 못 여는 시간(35 넘음) {bad_h}시간" if o_pm else "이 날 외부 기록이 없어요",
+        "초미세먼지", v_pm, f"창문 못 여는 시간(35 넘음) {bad_h}시간" if o_pm else "이 날 외부 기록이 없어요",
         track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
-              [("외부", "rg", o_pm, f"{o_pm[0]:.0f} ~ {o_pm[1]:.0f}" if o_pm else "기록 없음", False)])),
+              [("외부", "rg", o_pm, f"{o_pm[0]:.0f} ~ {o_pm[1]:.0f}" if o_pm else "기록 없음", False),
+               ("실내", "none", None, "재지 않아요", True)])),
         unsafe_allow_html=True)
     st.caption("💡 주황 막대가 초록 칸 안에 들어와 있으면 그날 강의실은 괜찮았다는 뜻이에요.")
 
+    st.markdown(CHART_LEGEND, unsafe_allow_html=True)
     combo_chart(df, out)
-    st.caption("**실선 = 실내 · 점선 = 외부** (기상청·에어코리아, 1시간마다 · 지난 날짜 온도·습도는 기상청 대전 관측소)  \n"
+    st.caption("외부 값은 기상청·에어코리아 1시간마다 · 지난 날짜 온도·습도는 기상청 대전 관측소  \n"
                "마우스(손가락)를 그래프에 올리면 그 시각의 값이 한 번에 보여요.  \n"
-               "초록 띠 = 학교 기준 (초미세먼지는 '좋음' 15 이하) · 빨간 점선 = 이산화탄소 1,000ppm  \n"
                "절대습도 = 공기 1㎥에 든 물의 양. 온도가 달라도 실내·외부를 바로 비교할 수 있어요 "
                "(겨울엔 외부 %가 높아 보여도 물은 더 적어요)")
 
