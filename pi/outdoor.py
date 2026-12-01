@@ -20,7 +20,7 @@ from pathlib import Path
 
 # ───────── 여기만 고치면 돼요 ─────────
 STATION = "옥천읍"      # 에어코리아 측정소 (웹과 같게)
-NX, NY = 71, 100        # 기상청 격자 (웹과 같게)
+NX, NY = 71, 99         # 기상청 격자 (웹과 같게 · 정보관 좌표로 계산한 칸)
 CLOUD_URL = "https://tprfmmompqsjzphfvfyw.supabase.co"
 ASOS_STN = 133          # 지난 날짜용 기상청 종관 관측소 (133 = 대전, 옥천에서 가장 가까움)
 PAST_FROM = "2026-11-09"   # 지난 날짜 채우기 시작일 (실내 기록 시작일)
