@@ -68,6 +68,27 @@ st.markdown("""
 .aibody {font-size: 17px; line-height: 1.75; margin: 8px 0 4px;}
 .aioff {border: 1px dashed #9CA3AF; border-radius: 14px; padding: 10px 16px; margin: -4px 0 18px;
         font-size: 13px; color: #6B7280;}
+.key {font-size: 13px; margin: 2px 0 10px;} .key i {display: inline-block; width: 11px; height: 11px;
+     border-radius: 50%; margin: 0 5px -1px 12px;}
+.sub2 {font-size: 13px; color: #6B7280;}
+.card.cc {padding: 14px 18px 8px; margin-bottom: 12px; height: auto;}
+.ct {font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;}
+.vd {font-size: 11.5px; font-weight: 700; border: 1.5px solid; border-radius: 999px; padding: 0 8px;}
+.cs {font-size: 12px; color: #6B7280; margin: 2px 0 4px; min-height: 34px;}
+.tr {position: relative; padding-top: 22px; margin-left: 40px;}
+.tr .ok {position: absolute; top: 18px; bottom: 0; background: rgba(34,197,94,.13);
+         border-left: 2px solid rgba(34,197,94,.7); border-right: 2px solid rgba(34,197,94,.7);}
+.tr .oklab {position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; color: #16A34A; white-space: nowrap;}
+.tr-r {position: relative; height: 40px;}
+.tr-r .nm {position: absolute; left: -40px; top: 9px; font-size: 12.5px;}
+.tr-r .ln {position: absolute; left: 0; right: 0; top: 15px; height: 6px; border-radius: 3px; background: rgba(128,128,128,.22);}
+.tr-r .pt {position: absolute; top: 50%; width: 14px; height: 14px; border-radius: 50%;
+           transform: translate(-50%, -50%); box-shadow: 0 0 0 3px rgba(128,128,128,.25);}
+.tr-r .pill {position: absolute; top: -3px; height: 12px; border-radius: 6px;}
+.tr-r .vl {position: absolute; top: -21px; transform: translateX(-50%); font-size: 13px; font-weight: 800; white-space: nowrap;}
+.tr-r .vl.none {top: -7px; color: #6B7280; font-weight: 500; font-size: 12px;}
+.ax {position: relative; height: 16px; margin: 2px 0 4px 40px; font-size: 10px; color: #6B7280;}
+.ax span {position: absolute; transform: translateX(-50%); white-space: nowrap;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -264,6 +285,47 @@ def range_bar(lo, hi, step, color, inner, outer=None, band=None, marks=(), label
     return h + "</div>"
 
 
+
+# ───────── 외부·실내 나란히 비교 카드 (위 = 외부, 아래 = 실내 · 같은 눈금) ─────────
+IN_C, OUT_C = "#F97316", "#3B82F6"
+GOOD, WARN, BAD = "#16A34A", "#D97706", "#DC2626"
+KEY = (f'<div class="key"><i style="background:{OUT_C};margin-left:0"></i>외부 (옥천 공공데이터)'
+       f'<i style="background:{IN_C}"></i>실내 (강의실 센서)'
+       f'<i style="background:rgba(34,197,94,.45);border-radius:2px"></i>초록 칸 = 적정 범위</div>')
+
+
+def track(lo, hi, step, ok, okname, rows, fmt=lambda x: f"{x:g}"):
+    """rows: (이름, 'pt'=점 / 'rg'=최저~최고 막대 / 'none'=비움, 값, 글자, 흐리게)"""
+    p = lambda x: (min(max(x, lo), hi) - lo) / (hi - lo) * 100
+    h = '<div class="tr">'
+    if ok:
+        a, b = p(ok[0]), p(ok[1])
+        h += (f'<div class="ok" style="left:{a}%;width:{b - a}%"></div>'
+              f'<div class="oklab" style="left:{(a + b) / 2}%">{okname}</div>')
+    for name, kind, v, lab, dim in rows:
+        c = OUT_C if name == "외부" else IN_C
+        h += f'<div class="tr-r"{" style=opacity:.45" if dim else ""}><b class="nm" style="color:{c}">{name}</b><div class="ln">'
+        if kind == "pt" and v is not None:
+            edge = ";transform:translateX(-6px)" if p(v) < 10 else ";transform:translateX(calc(-100% + 6px))" if p(v) > 90 else ""
+            h += f'<div class="pt" style="left:{p(v)}%;background:{c}"></div><div class="vl" style="left:{p(v)}%;color:{c}{edge}">{lab}</div>'
+        elif kind == "rg" and v is not None:
+            a, b = p(v[0]), p(v[1])
+            h += (f'<div class="pill" style="left:{a}%;width:{max(b - a, 1.2)}%;background:{c}"></div>'
+                  f'<div class="vl" style="left:{(a + b) / 2}%;color:{c}">{lab}</div>')
+        else:
+            h += f'<div class="vl none" style="left:76%">{lab}</div>'
+        h += '</div></div>'
+    n = round((hi - lo) / step)
+    h += '</div><div class="ax">' + "".join(
+        f'<span style="left:{i / n * 100}%">{fmt(lo + i * step)}</span>' for i in range(n + 1)) + '</div>'
+    return h
+
+
+def cmp_card(title, verdict, sub, body):
+    v, vc = verdict
+    return (f'<div class="card cc"><div class="ct">{title}<span class="vd" style="color:{vc};border-color:{vc}">{v}</span>'
+            f'</div><div class="cs">{sub}</div>{body}</div>')
+
 SAT20 = 17.3   # 20℃ 공기가 품을 수 있는 최대 물의 양 (g/㎥)
 
 
@@ -378,69 +440,60 @@ def now_panel():
                 unsafe_allow_html=True)
     ai_panel(r["co2"], r["temp"], r["hum"], air, wx, head)
 
-    st.markdown("**🏫 실내**")
-    c1, c2, c3 = st.columns([1.4, 1, 1])
     ot_v = wx["temp"] if wx and wx["temp"] is not None else None
     ip = hum20(r["temp"], r["hum"])
     op = hum20(wx["temp"], wx["hum"]) if wx and wx["temp"] is not None and wx["hum"] is not None else None
-    c1.markdown(f'<div class="card"><div class="label">이산화탄소</div>'
-                f'<div class="big">{r["co2"]:,}<span class="unit"> ppm</span></div>'
-                f'<div class="note">{OPEN_AT:,} 넘으면 열기 · {CLOSE_AT:,} 아래면 닫기</div>'
-                + gauge(r["co2"], 400, 1600, 200, "#E4572E", marks=[(OPEN_AT, "#D64545"), (CLOSE_AT, "#2F6FB0")],
-                        fmt=lambda x: f"{int(x):,}") + '</div>', unsafe_allow_html=True)
-    c2.markdown(f'<div class="card"><div class="label">실내 온도</div>'
-                f'<div class="mid">{r["temp"]:.1f}℃</div><div class="note">{temp_note(r["temp"])}</div>'
-                + gauge(r["temp"], color="#E08A00", band=(18, 20), marks=[(ot_v, "rgba(224,138,0,.9)")], **T_RANGE)
-                + '</div>', unsafe_allow_html=True)
-    c3.markdown(f'<div class="card"><div class="label">실내 습도 (20℃ 기준)</div>'
-                f'<div class="gram">{abs_hum(r["temp"], r["hum"]):.1f} g/㎥</div>'
-                f'<div class="mid">{ip:.0f}%</div>'
-                f'<div class="note">상대습도 {r["hum"]:.0f}% · {hum_note(r["hum"])}</div>'
-                + gauge(ip, 0, 100, 20, "#2F6FB0", band=(30, 80), marks=[(op, "rgba(47,111,176,.9)")], fmt=PCT)
-                + '</div>', unsafe_allow_html=True)
+    pv = air["pm25"] if air else None
 
     when = f"{t:%m월 %d일 %H:%M} 측정"
     if ago >= 5:
         st.warning(f"⚠️ {when} · {ago}분 동안 새 값이 없어요. 라즈베리파이 연결을 확인해 주세요.")
-    else:
-        st.caption(f"🕒 {when} · {max(ago, 0)}분 전")
 
-    st.markdown("**🌤️ 외부 (공공데이터)**")
-    if air is None and wx is None:
-        st.info("공공데이터 열쇠를 넣으면 외부 미세먼지·온도·습도가 여기 나와요.")
-        return
-    d1, d2, d3 = st.columns(3)
-    pv = air["pm25"] if air else None
-    g, gc = pm25_grade(pv)
-    pm = f'{pv}' if pv is not None else "-"
-    d1.markdown(f'<div class="card"><div class="label">초미세먼지</div>'
-                f'<div class="small" style="color:{gc}">{pm}<span class="unit"> ㎍/㎥</span></div>'
-                f'<div class="note">{g} · 미세먼지 {air["pm10"] if air and air["pm10"] is not None else "-"}'
-                f'{" · " + air["time"][-5:] + " 값" if air and air.get("old") else ""}</div>'
-                + gauge(pv, 0, 80, 10, "#7B61C9",
-                        zones=[(0, 15, "rgba(42,157,143,.35)"), (15, 35, "rgba(47,111,176,.35)"),
-                               (35, 75, "rgba(224,138,0,.35)"), (75, 80, "rgba(214,69,69,.4)")])
-                + '</div>', unsafe_allow_html=True)
-    ot = f'{ot_v:.1f}℃' if ot_v is not None else "-"
-    diff = f'실내와 {abs(r["temp"] - ot_v):.1f}℃ 차이' if ot_v is not None else ""
-    d2.markdown(f'<div class="card"><div class="label">외부 온도</div>'
-                f'<div class="small">{ot}</div><div class="note">{diff}</div>'
-                + gauge(ot_v, color="#E08A00", marks=[(r["temp"], "rgba(224,138,0,.9)")], **T_RANGE)
-                + '</div>', unsafe_allow_html=True)
-    oa = abs_hum(wx["temp"], wx["hum"]) if op is not None else None
-    orh = f'상대습도 {wx["hum"]:.0f}%' if op is not None else ""
-    d3.markdown(f'<div class="card"><div class="label">외부 습도 (20℃ 기준)</div>'
-                f'<div class="gram">{f"{oa:.1f} g/㎥" if oa is not None else "&nbsp;"}</div>'
-                f'<div class="small">{f"{op:.0f}%" if op is not None else "-"}</div>'
-                f'<div class="note">{orh}</div>'
-                + gauge(op, 0, 100, 20, "#2F6FB0", band=(30, 80), marks=[(ip, "rgba(47,111,176,.9)")], fmt=PCT)
-                + '</div>', unsafe_allow_html=True)
+    st.markdown("**지금 공기**")
+    st.markdown('<div class="sub2">한 카드 안에서 외부와 실내를 같은 눈금으로 나란히 비교해요</div>' + KEY,
+                unsafe_allow_html=True)
+    c = r["co2"]
+    v_co2 = ("좋음", GOOD) if c < WARN_AT else ("곧 환기", WARN) if c < OPEN_AT else ("환기 필요", BAD)
+    tv = r["temp"]
+    v_t = ("난방 기준 안", GOOD) if 18 <= tv <= 20 else (("난방 기준보다 높음" if tv > 20 else "난방 기준보다 낮음"), WARN)
+    v_h = ("적당", GOOD) if 30 <= ip <= 80 else (("건조" if ip < 30 else "습함"), WARN)
+    g, _ = pm25_grade(pv)
+    v_pm = (g, GOOD if pv is not None and pv <= 15 else WARN if pv is not None and pv <= 35 else BAD) \
+        if pv is not None else ("정보 없음", "#6B7280")
+    k1, k2 = st.columns(2)
+    k1.markdown(cmp_card(
+        "이산화탄소", v_co2, f"숨 쉬면 올라가요 · {OPEN_AT:,} 넘으면 창문 열기 · 외부는 보통 약 420",
+        track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
+              [("외부", "pt", 420, "약 420", True), ("실내", "pt", c, f"{c:,}", False)],
+              fmt=lambda x: f"{int(x):,}")), unsafe_allow_html=True)
+    k2.markdown(cmp_card(
+        "온도", v_t, "난방 기준 18~20℃" + (f" · 외부와 {abs(tv - ot_v):.1f}℃ 차이" if ot_v is not None else ""),
+        track(-10, 30, 10, (18, 20), "난방 기준 18~20",
+              [("외부", "pt", ot_v, f"{ot_v:.1f}℃" if ot_v is not None else "정보 없음", False),
+               ("실내", "pt", tv, f"{tv:.1f}℃", False)])), unsafe_allow_html=True)
+    k3, k4 = st.columns(2)
+    k3.markdown(cmp_card(
+        "습도 (20℃로 맞춰 본 값)", v_h,
+        f"실내 {abs_hum(tv, r['hum']):.1f} g/㎥ · 상대습도 {r['hum']:.0f}% · 같은 온도로 맞춰야 바로 비교돼요",
+        track(0, 100, 20, (30, 80), "적정 30~80%",
+              [("외부", "pt", op, f"{op:.0f}%" if op is not None else "정보 없음", False),
+               ("실내", "pt", ip, f"{ip:.0f}%", False)], fmt=PCT)), unsafe_allow_html=True)
+    pm_sub = f"35 넘으면 창문 대신 복도 문만 짧게 · 미세먼지 {air['pm10'] if air and air['pm10'] is not None else '-'}"
+    if air and air.get("old"):
+        pm_sub += f" · {air['time'][-5:]} 값"
+    k4.markdown(cmp_card(
+        "초미세먼지 (외부만)", v_pm, pm_sub,
+        track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
+              [("외부", "pt", pv, f"{pv} ㎍/㎥" if pv is not None else "정보 없음", False)])),
+        unsafe_allow_html=True)
+
     src = []
     if air:
         src.append(f"에어코리아 {STATION} {air['time']}")
     if wx:
         src.append(f"기상청 초단기실황 {wx['time']}")
-    st.caption("출처: " + " · ".join(src) + " (10분마다 새로 불러옴)")
+    st.caption(f"🕒 실내 {when} · {max(ago, 0)}분 전" + (" · 외부 출처: " + " · ".join(src) if src else
+               " · 공공데이터 열쇠를 넣으면 외부 값이 나와요"))
 
 
 now_panel()
@@ -689,31 +742,48 @@ def day_chart(day):
         o_t = (ot.min(), ot.max()) if len(ot) else None
         o_h = (oah.min(), oah.max()) if len(oah) else None
     it, ih = (df.temp.min(), df.temp.max()), (df.h20.min(), df.h20.max())
-    card = lambda label, big, unit, sub, bar: (
-        f'<div class="card"><div class="label">{label}</div>'
-        f'<div class="mid">{big}<span class="unit">{unit}</span></div>'
-        f'<div class="note">{sub}</div>{bar}</div>')
-    a, b, c = st.columns(3)
-    a.markdown(card("이산화탄소 최고", f"{df.co2.max():,}", " ppm",
-                    f"최저 {df.co2.min():,} · 최고 {df.co2.max():,} ({peak_at:%H:%M})<br>"
-                    f"{OPEN_AT:,} 넘은 시간 {over_min}분",
-                    range_bar(400, 1600, 200, "#E4572E", (df.co2.min(), df.co2.max()),
-                              marks=[(OPEN_AT, "#D64545"), (CLOSE_AT, "#2F6FB0")],
-                              fmt=lambda x: f"{int(x):,}", tag=lambda x: f"{int(x):,}")),
-               unsafe_allow_html=True)
-    b.markdown(card("온도 범위", f"{it[0]:.1f}~{it[1]:.1f}", "℃",
-                    f"하루 폭 {it[1] - it[0]:.1f}℃<br>"
-                    + (f"외부 {o_t[0]:.1f}~{o_t[1]:.1f}℃ (폭 {o_t[1] - o_t[0]:.1f}℃)" if o_t else "외부 기록 없음"),
-                    range_bar(color="#E08A00", inner=it, outer=o_t, band=(18, 20),
-                              tag=lambda x: f"{x:.1f}℃", **T_RANGE)),
-               unsafe_allow_html=True)
-    c.markdown(card("습도 범위 (20℃ 기준)", f"{ih[0]:.0f}~{ih[1]:.0f}", "%",
-                    f"{df.ah.min():.1f}~{df.ah.max():.1f}&nbsp;g/㎥ · 상대 {df.hum.min():.0f}~{df.hum.max():.0f}%<br>"
-                    + (f"외부 {o_h[0]:.0f}~{o_h[1]:.0f}%" if o_h else "외부 기록 없음"),
-                    range_bar(0, 100, 20, "#2F6FB0", ih, outer=o_h, band=(30, 80), fmt=PCT,
-                              tag=lambda x: f"{x:.0f}%")),
-               unsafe_allow_html=True)
-    st.caption("막대 = 하루 동안 오르내린 폭 · 굵은 막대와 진한 글자 = 실내 최저·최고 · 얇은 줄무늬와 회색 글자 = 외부")
+    st.markdown('<div class="sub2">막대 = 그날 가장 낮았던 값 ~ 가장 높았던 값 · 짧을수록 하루 종일 안정적</div>' + KEY,
+                unsafe_allow_html=True)
+    cmin, cmax = int(df.co2.min()), int(df.co2.max())
+    v_co2 = ("하루 종일 좋음", GOOD) if cmax < WARN_AT else ("가끔 답답", WARN) if cmax < OPEN_AT \
+        else (f"{OPEN_AT:,} 넘은 시간 {over_min}분", BAD)
+    lo_t, hi_t = it[0] < 18, it[1] > 20
+    v_t = ("하루 종일 난방 기준 안", GOOD) if not (lo_t or hi_t) else (
+        "기준 밖인 때 있음" if lo_t and hi_t else "기준보다 높은 때 있음" if hi_t else "기준보다 낮은 때 있음", WARN)
+    lo_h, hi_h = ih[0] < 30, ih[1] > 80
+    v_h = ("하루 종일 적당", GOOD) if not (lo_h or hi_h) else (
+        "건조한 때 있음" if lo_h else "습한 때 있음", WARN)
+    pm = out["pm25"].dropna() if not out.empty and "pm25" in out else pd.Series(dtype=float)
+    o_pm = (pm.min(), pm.max()) if len(pm) else None
+    bad_h = int((pm > 35).sum())
+    v_pm = ("정보 없음", "#6B7280") if o_pm is None else ("하루 종일 좋음", GOOD) if o_pm[1] <= 15 \
+        else ("창문 열어도 됨", GOOD) if bad_h == 0 else (f"나쁨 {bad_h}시간", WARN)
+    k1, k2 = st.columns(2)
+    k1.markdown(cmp_card(
+        "이산화탄소", v_co2, f"최고 {cmax:,} ({peak_at:%H:%M}) · {OPEN_AT:,} 넘은 시간 {over_min}분",
+        track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
+              [("외부", "none", None, "재지 않아요", True),
+               ("실내", "rg", (cmin, cmax), f"{cmin:,} ~ {cmax:,}", False)], fmt=lambda x: f"{int(x):,}")),
+        unsafe_allow_html=True)
+    k2.markdown(cmp_card(
+        "온도", v_t, (f"외부는 {o_t[1] - o_t[0]:.1f}℃, " if o_t else "") + f"실내는 {it[1] - it[0]:.1f}℃ 오르내렸어요",
+        track(-10, 30, 10, (18, 20), "난방 기준 18~20",
+              [("외부", "rg", o_t, f"{o_t[0]:.1f} ~ {o_t[1]:.1f}℃" if o_t else "기록 없음", False),
+               ("실내", "rg", it, f"{it[0]:.1f} ~ {it[1]:.1f}℃", False)])), unsafe_allow_html=True)
+    k3, k4 = st.columns(2)
+    k3.markdown(cmp_card(
+        "습도 (20℃로 맞춰 본 값)", v_h,
+        (f"외부 {o_h[0]:.0f}~{o_h[1]:.0f}% · " if o_h else "") + f"실내 {ih[0]:.0f}~{ih[1]:.0f}% "
+        f"({df.ah.min():.1f}~{df.ah.max():.1f} g/㎥)",
+        track(0, 100, 20, (30, 80), "적정 30~80%",
+              [("외부", "rg", o_h, f"{o_h[0]:.0f} ~ {o_h[1]:.0f}%" if o_h else "기록 없음", False),
+               ("실내", "rg", ih, f"{ih[0]:.0f} ~ {ih[1]:.0f}%", False)], fmt=PCT)), unsafe_allow_html=True)
+    k4.markdown(cmp_card(
+        "초미세먼지 (외부만)", v_pm, f"창문 못 여는 시간(35 넘음) {bad_h}시간" if o_pm else "이 날 외부 기록이 없어요",
+        track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
+              [("외부", "rg", o_pm, f"{o_pm[0]:.0f} ~ {o_pm[1]:.0f}" if o_pm else "기록 없음", False)])),
+        unsafe_allow_html=True)
+    st.caption("💡 주황 막대가 초록 칸 안에 들어와 있으면 그날 강의실은 괜찮았다는 뜻이에요.")
 
     combo_chart(df, out)
     st.caption("**실선 = 실내 · 점선 = 외부** (기상청·에어코리아, 1시간마다 · 지난 날짜 온도·습도는 기상청 대전 관측소)  \n"
