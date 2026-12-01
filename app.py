@@ -93,6 +93,14 @@ st.markdown("""
 .lgt {font-size: 13px; font-weight: 700; margin-bottom: 4px;}
 .lgg {display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px;}
 .lgi {display: flex; align-items: center; gap: 8px; font-size: 12.5px;}
+.tr .conn {position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; opacity: 0; transition: opacity .15s;}
+.tr .conn line {stroke: #E5E7EB; stroke-width: 2.5; stroke-dasharray: 5 4;}
+.tr .dlab {position: absolute; top: 51px; font-size: 11.5px; font-weight: 700; line-height: 1.5;
+           white-space: nowrap; padding: 0 8px; border-radius: 999px; background: rgba(17,24,39,.92); color: #F9FAFB;
+           border: 1px solid #9CA3AF; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 3;}
+.tr:has(.pt:hover) .conn, .tr:has(.pt.i:hover) .dlab.i, .tr:has(.pt.o:hover) .dlab.o,
+.tr.force .conn, .tr.force .dlab.i {opacity: 1;}
+.tr-r .pt {cursor: pointer; z-index: 2;} .tr-r .pt:hover {transform: translate(-50%, -50%) scale(1.25);}
 </style>
 """, unsafe_allow_html=True)
 
@@ -298,7 +306,7 @@ LEGEND = (f'<div class="key"><i style="background:{OUT_C};margin-left:0"></i>외
        f'<i style="background:rgba(34,197,94,.45);border-radius:2px"></i>초록 칸 = 적정 범위</div>')
 
 
-def track(lo, hi, step, ok, okname, rows, fmt=lambda x: f"{x:g}"):
+def track(lo, hi, step, ok, okname, rows, fmt=lambda x: f"{x:g}", diff=None):
     """rows: (이름, 'pt'=점 / 'rg'=최저~최고 막대 / 'none'=비움, 값, 글자, 흐리게)"""
     p = lambda x: (min(max(x, lo), hi) - lo) / (hi - lo) * 100
     h = '<div class="tr">'
@@ -311,7 +319,7 @@ def track(lo, hi, step, ok, okname, rows, fmt=lambda x: f"{x:g}"):
         h += f'<div class="tr-r"{" style=opacity:.45" if dim else ""}><b class="nm" style="color:{c}">{name}</b><div class="ln">'
         if kind == "pt" and v is not None:
             edge = ";transform:translateX(-6px)" if p(v) < 10 else ";transform:translateX(calc(-100% + 6px))" if p(v) > 90 else ""
-            h += f'<div class="pt" style="left:{p(v)}%;background:{c}"></div><div class="vl" style="left:{p(v)}%;color:{c}{edge}">{lab}</div>'
+            h += f'<div class="pt {"o" if name == "외부" else "i"}" style="left:{p(v)}%;background:{c}"></div><div class="vl" style="left:{p(v)}%;color:{c}{edge}">{lab}</div>'
         elif kind == "rg" and v is not None:
             a, b = p(v[0]), p(v[1])
             h += (f'<div class="pill" style="left:{a}%;width:{max(b - a, 1.2)}%;background:{c}"></div>'
@@ -319,10 +327,24 @@ def track(lo, hi, step, ok, okname, rows, fmt=lambda x: f"{x:g}"):
         else:
             h += f'<div class="vl none" style="left:76%">{lab}</div>'
         h += '</div></div>'
+    pts = [p(v) for _, kind, v, _, _ in rows if kind == "pt" and v is not None]
+    if diff and len(pts) == 2:   # 점에 마우스를 올리면: 외부·실내 두 점을 잇는 점선 + 가운데에 차이
+        a, b = pts
+        m = (a + b) / 2
+        sh = "-12%" if m < 22 else "-88%" if m > 78 else "-50%"      # 가장자리에서 글자가 칸 밖으로 안 나가게
+        h += (f'<svg class="conn" width="100%" height="100%"><line x1="{a}%" y1="40" x2="{b}%" y2="80"/></svg>'
+              f'<div class="dlab i" style="left:{m}%;transform:translateX({sh})">{diff[0]}</div>'
+              f'<div class="dlab o" style="left:{m}%;transform:translateX({sh})">{diff[1]}</div>')
     n = round((hi - lo) / step)
     h += '</div><div class="ax">' + "".join(
         f'<span style="left:{i / n * 100}%">{fmt(lo + i * step)}</span>' for i in range(n + 1)) + '</div>'
     return h
+
+
+def gap_text(d, unit, pre="", digits=0):
+    """d = 실내 - 외부. 실내 점에 올리면 '외부 -5.7℃', 외부 점에 올리면 '실내 +5.7℃' (반대편이 얼마나 다른지)"""
+    n = lambda x: f"{'+' if x > 0 else '-' if x < 0 else '±'}{abs(x):,.{digits}f}{unit}"
+    return f"외부 {pre}{n(-d)}", f"실내 {pre}{n(d)}"
 
 
 def cmp_card(title, verdict, sub, body):
@@ -492,19 +514,24 @@ def now_panel():
         "이산화탄소", v_co2, f"숨 쉬면 올라가요 · {OPEN_AT:,} 넘으면 창문 열기 · 외부는 보통 약 420",
         track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
               [("외부", "pt", 420, "약 420", True), ("실내", "pt", c, f"{c:,}", False)],
-              fmt=lambda x: f"{int(x):,}")), unsafe_allow_html=True)
+              fmt=lambda x: f"{int(x):,}", diff=gap_text(c - 420, "", "약 "))),
+        unsafe_allow_html=True)
     k2.markdown(cmp_card(
         "온도", v_t, "난방 기준 18~20℃" + (f" · 외부와 {abs(tv - ot_v):.1f}℃ 차이" if ot_v is not None else ""),
         track(-10, 30, 10, (18, 20), "난방 기준 18~20",
               [("외부", "pt", ot_v, f"{ot_v:.1f}℃" if ot_v is not None else "정보 없음", False),
-               ("실내", "pt", tv, f"{tv:.1f}℃", False)])), unsafe_allow_html=True)
+               ("실내", "pt", tv, f"{tv:.1f}℃", False)],
+              diff=gap_text(tv - ot_v, "℃", digits=1) if ot_v is not None else None)),
+        unsafe_allow_html=True)
     k3, k4 = st.columns(2)
     k3.markdown(cmp_card(
         "습도 (20℃로 맞춰 본 값)", v_h,
         f"실내 {abs_hum(tv, r['hum']):.1f} g/㎥ · 상대습도 {r['hum']:.0f}% · 같은 온도로 맞춰야 바로 비교돼요",
         track(0, 100, 20, (30, 80), "적정 30~80%",
               [("외부", "pt", op, f"{op:.0f}%" if op is not None else "정보 없음", False),
-               ("실내", "pt", ip, f"{ip:.0f}%", False)], fmt=PCT)), unsafe_allow_html=True)
+               ("실내", "pt", ip, f"{ip:.0f}%", False)], fmt=PCT,
+              diff=gap_text(ip - op, "%p") if op is not None else None)),
+        unsafe_allow_html=True)
     pm_sub = f"35 넘으면 창문 대신 복도 문만 짧게 · 미세먼지 {air['pm10'] if air and air['pm10'] is not None else '-'}"
     if air and air.get("old"):
         pm_sub += f" · {air['time'][-5:]} 값"
