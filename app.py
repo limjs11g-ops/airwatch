@@ -289,7 +289,7 @@ def range_bar(lo, hi, step, color, inner, outer=None, band=None, marks=(), label
 # ───────── 외부·실내 나란히 비교 카드 (위 = 외부, 아래 = 실내 · 같은 눈금) ─────────
 IN_C, OUT_C = "#F97316", "#3B82F6"
 GOOD, WARN, BAD = "#16A34A", "#D97706", "#DC2626"
-KEY = (f'<div class="key"><i style="background:{OUT_C};margin-left:0"></i>외부 (옥천 공공데이터)'
+LEGEND = (f'<div class="key"><i style="background:{OUT_C};margin-left:0"></i>외부 (옥천 공공데이터)'
        f'<i style="background:{IN_C}"></i>실내 (강의실 센서)'
        f'<i style="background:rgba(34,197,94,.45);border-radius:2px"></i>초록 칸 = 적정 범위</div>')
 
@@ -450,7 +450,7 @@ def now_panel():
         st.warning(f"⚠️ {when} · {ago}분 동안 새 값이 없어요. 라즈베리파이 연결을 확인해 주세요.")
 
     st.markdown("**지금 공기**")
-    st.markdown('<div class="sub2">한 카드 안에서 외부와 실내를 같은 눈금으로 나란히 비교해요</div>' + KEY,
+    st.markdown('<div class="sub2">한 카드 안에서 외부와 실내를 같은 눈금으로 나란히 비교해요</div>' + LEGEND,
                 unsafe_allow_html=True)
     c = r["co2"]
     v_co2 = ("좋음", GOOD) if c < WARN_AT else ("곧 환기", WARN) if c < OPEN_AT else ("환기 필요", BAD)
@@ -742,7 +742,7 @@ def day_chart(day):
         o_t = (ot.min(), ot.max()) if len(ot) else None
         o_h = (oah.min(), oah.max()) if len(oah) else None
     it, ih = (df.temp.min(), df.temp.max()), (df.h20.min(), df.h20.max())
-    st.markdown('<div class="sub2">막대 = 그날 가장 낮았던 값 ~ 가장 높았던 값 · 짧을수록 하루 종일 안정적</div>' + KEY,
+    st.markdown('<div class="sub2">막대 = 그날 가장 낮았던 값 ~ 가장 높았던 값 · 짧을수록 하루 종일 안정적</div>' + LEGEND,
                 unsafe_allow_html=True)
     cmin, cmax = int(df.co2.min()), int(df.co2.max())
     v_co2 = ("하루 종일 좋음", GOOD) if cmax < WARN_AT else ("가끔 답답", WARN) if cmax < OPEN_AT \
