@@ -675,6 +675,7 @@ DRAG_JS = r"""
     return o;
   }
   function apply() {
+    try { tagColors(); } catch (e) {}
     let view = "h";
     try { view = (LS && LS.getItem("aw_view")) || "h"; } catch (e) {}
     D.querySelectorAll(".strip").forEach(el => { if (el.dataset.view !== view) el.dataset.view = view; });
@@ -757,11 +758,122 @@ DRAG_JS = r"""
     try { Object.keys(LS).filter(k => k.startsWith("aw_")).forEach(k => LS.removeItem(k)); } catch (e) {}
     apply();
   };
+  // ───── 색 설정: 우클릭(또는 왼쪽 아래 🎨) → 같은 종류를 한 번에 바꾸기. 바꾼 것만 덮어쓰고 브라우저에 저장 ─────
+  const COLOR_GROUPS = [
+    ["good", "좋음 (초록)", "#16A34A"], ["warn", "주의 (주황)", "#D97706"], ["bad", "위험 (빨강)", "#DC2626"],
+    ["in", "실내 (점·막대·글씨)", "#F97316"], ["out", "외부 (점·막대·글씨)", "#3B82F6"],
+    ["num", "큰 숫자 (상태색 대신 한 색으로)", "#16A34A"], ["label", "칸 이름 글씨", "#6B7280"],
+    ["desc", "설명 글씨", "#6B7280"], ["barbg", "막대 바탕", "#D1D5DB"], ["band", "괜찮은 범위 띠", "#22C55E"],
+    ["limit", "경보 점선", "#DC2626"], ["cardline", "카드 테두리", "#E5E7EB"], ["cardbg", "카드 바탕", "#FFFFFF"],
+    ["btn", "버튼·손잡이", "#8B5CF6"]];
+  // 화면의 색은 스트림릿이 rgb(...)로 바꿔 그리므로, 색으로 역할 이름표(aw-fg-good 등)를 붙인 뒤 그 이름표로 바꾼다
+  const ROLE_HEX = {good: ["#16A34A"], warn: ["#D97706"], bad: ["#DC2626"], in: ["#F97316"], out: ["#3B82F6"]};
+  const LAMP_HEX = {good: ["#2A9D8F"], warn: ["#E08A00", "#D97706"], bad: ["#D64545", "#B91C1C"]};
+  const rgb = h => "rgb(" + [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)).join(", ") + ")";
+  const ROLE_RGB = {}, LAMP_RGB = {};
+  Object.entries(ROLE_HEX).forEach(([k, hs]) => hs.forEach(h => { ROLE_RGB[rgb(h)] = k; }));
+  Object.entries(LAMP_HEX).forEach(([k, hs]) => hs.forEach(h => { LAMP_RGB[rgb(h)] = k; }));
+  function tagColors() {
+    D.querySelectorAll(".stMain [style]").forEach(el => {
+      const st = el.style;
+      if (el.classList.contains("lamp")) {
+        const k = LAMP_RGB[st.backgroundColor];
+        if (k) el.classList.add("aw-lamp-" + k);
+        return;
+      }
+      const f = ROLE_RGB[st.color], b = ROLE_RGB[st.backgroundColor], d = ROLE_RGB[st.borderColor];
+      if (f) el.classList.add("aw-fg-" + f);
+      if (b) el.classList.add("aw-bg-" + b);
+      if (d) el.classList.add("aw-bd-" + d);
+    });
+  }
+  const stat = (c, r) => `.aw-fg-${r}{color:${c}!important}.aw-bd-${r}{border-color:${c}!important}` +
+    `.aw-bg-${r}{background:${c}!important}.lamp.aw-lamp-${r}{background:${c}!important}`;
+  const tone = (c, r) => `.aw-fg-${r}{color:${c}!important}.aw-bg-${r}{background:${c}!important}`;
+  const COLOR_CSS = {
+    good: c => stat(c, "good"),
+    warn: c => stat(c, "warn"),
+    bad: c => stat(c, "bad"),
+    in: c => tone(c, "in"),
+    out: c => tone(c, "out"),
+    num: c => `.bn .n,.bn .n1,.bv .n{color:${c}!important}`,
+    label: c => `.bn .lb,.bv .lb,.card .ct{color:${c}!important}`,
+    desc: c => `.bn .s,.bv .s,.card .cs,.sub2{color:${c}!important}`,
+    barbg: c => `.mb,.tr-r .ln{background:${c}!important}`,
+    band: c => `.mb .bd{background:${c}!important}.tr .ok{background:${c}33!important;border-color:${c}!important}` +
+      `.tr .oklab{color:${c}!important}`,
+    limit: c => `.mb .lm{border-color:${c}!important}`,
+    cardline: c => `.card,.bn .t,.bv .r{border-color:${c}!important}`,
+    cardbg: c => `.card,.bn .t,.bv .r{background:${c}!important}`,
+    btn: c => `.aw-vb{border-color:${c}!important}.strip[data-view="h"] .aw-vb[data-v="h"],` +
+      `.strip[data-view="v"] .aw-vb[data-v="v"]{color:${c}!important;background:${c}26!important}.aw-grip{color:${c}!important}`};
+  const loadColors = () => { try { return JSON.parse((LS && LS.getItem("aw_colors")) || "{}"); } catch (e) { return {}; } };
+  const saveColors = o => { try { LS && LS.setItem("aw_colors", JSON.stringify(o)); } catch (e) {} };
+  function applyColors() {
+    let el = D.getElementById("aw-color-css");
+    if (!el) { el = D.createElement("style"); el.id = "aw-color-css"; D.head.appendChild(el); }
+    const o = loadColors();
+    el.textContent = Object.entries(o).map(([k, v]) => COLOR_CSS[k] ? COLOR_CSS[k](v) : "").join("");
+  }
+  function closePanel() { const p = D.getElementById("aw-color-panel"); if (p) p.remove(); }
+  function openPanel() {
+    closePanel();
+    const o = loadColors();
+    const box = D.createElement("div");
+    box.id = "aw-color-panel";
+    box.style.cssText = "position:fixed;right:16px;top:70px;z-index:100000;width:300px;max-height:80vh;overflow:auto;" +
+      "background:#1F2937;color:#F9FAFB;border:1px solid #4B5563;border-radius:14px;padding:12px 14px;" +
+      "font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-family:inherit";
+    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
+      '<b style="font-size:15px">🎨 색 설정</b><button data-act="close" style="background:none;border:0;color:#9CA3AF;' +
+      'font-size:18px;cursor:pointer">✕</button></div><div style="color:#9CA3AF;font-size:11.5px;margin-bottom:8px">' +
+      '같은 종류는 한 번에 바뀌어요 · 이 브라우저에 저장돼요</div>' +
+      COLOR_GROUPS.map(([id, name, def]) => '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;' +
+        'border-top:1px solid #374151"><input type="color" data-id="' + id + '" value="' + (o[id] || def) + '" ' +
+        'style="width:34px;height:26px;border:0;background:none;padding:0;cursor:pointer">' +
+        '<span style="flex:1;' + (o[id] ? 'color:#FFF;font-weight:700' : 'color:#D1D5DB') + '">' + name + '</span>' +
+        (o[id] ? '<button data-reset="' + id + '" title="이 줄만 처음으로" style="background:none;border:0;color:#9CA3AF;' +
+          'cursor:pointer;font-size:14px">↺</button>' : '') + '</div>').join("") +
+      '<button data-act="all" style="margin-top:10px;width:100%;padding:7px;border-radius:8px;border:1px solid #6B7280;' +
+      'background:#374151;color:#F9FAFB;cursor:pointer">↺ 색 전부 처음으로</button>';
+    D.body.appendChild(box);
+    box.addEventListener("input", e => {
+      const id = e.target.dataset && e.target.dataset.id;
+      if (!id) return;
+      const c = loadColors(); c[id] = e.target.value; saveColors(c); applyColors();
+    });
+    box.addEventListener("change", () => openPanel());
+    box.addEventListener("click", e => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.act === "close") return closePanel();
+      if (b.dataset.act === "all") { saveColors({}); applyColors(); return openPanel(); }
+      if (b.dataset.reset) { const c = loadColors(); delete c[b.dataset.reset]; saveColors(c); applyColors(); openPanel(); }
+    });
+  }
+  const onCtx = e => {
+    if (e.shiftKey) return;                      // Shift + 우클릭 = 원래 메뉴
+    if (e.target.closest("#aw-color-panel")) return;
+    e.preventDefault();
+    openPanel();
+  };
+  D.addEventListener("contextmenu", onCtx);
+  const oldBtn = D.getElementById("aw-color-btn");
+  if (oldBtn) oldBtn.remove();
+  const cbtn = D.createElement("button");
+  cbtn.id = "aw-color-btn"; cbtn.textContent = "🎨"; cbtn.title = "색 설정 (우클릭해도 열려요)";
+  cbtn.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:99999;width:38px;height:38px;border-radius:50%;" +
+    "border:1px solid rgba(128,128,128,.4);background:rgba(128,128,128,.15);font-size:18px;cursor:pointer;opacity:.7";
+  cbtn.addEventListener("click", () => (D.getElementById("aw-color-panel") ? closePanel() : openPanel()));
+  D.body.appendChild(cbtn);
+  applyColors();
+
   let t = null;
   const mo = new P.MutationObserver(() => { clearTimeout(t); t = setTimeout(apply, 120); });
   mo.observe(D.body, {childList: true, subtree: true});
   P.__awOff = () => {
     D.removeEventListener("click", onClick, true);
+    D.removeEventListener("contextmenu", onCtx);
     D.removeEventListener("pointerdown", onDown, true);
     D.removeEventListener("pointermove", onMove, {passive: false});
     D.removeEventListener("pointerup", end, true);
@@ -1417,7 +1529,8 @@ st.divider()
 st.caption("기준: 학교보건법 시행규칙 — 이산화탄소 1,000ppm 이하, 난방 온도 18\\~20℃, 습도 30\\~80%  \n"
            "외부 공기: 공공데이터포털 — 한국환경공단 에어코리아, 기상청 초단기실황  \n"
            "만든 사람: 충북도립대학교 AI산업학과 컴퓨터드론전공 임건호  \n"
-           "⠿ 칸·구간·그래프는 마우스로 잡고 끌면 자리가 바뀌어요 (휴대폰은 ⠿ 손잡이를 꾹 눌러 끌기)")
+           "⠿ 칸·구간·그래프는 마우스로 잡고 끌면 자리가 바뀌어요 (휴대폰은 ⠿ 손잡이를 꾹 눌러 끌기)  \n"
+           "🎨 화면에서 우클릭(또는 왼쪽 아래 🎨)하면 색을 종류별로 한 번에 바꿀 수 있어요 · Shift+우클릭은 원래 메뉴")
 components.html(DRAG_JS, height=0)
 if st.button("↺ 배치 처음으로"):
     st.session_state["aw_reset"] = st.session_state.get("aw_reset", 0) + 1
