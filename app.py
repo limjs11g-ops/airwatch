@@ -22,6 +22,7 @@ NX, NY = 71, 99         # 기상청 격자 — 정보관 좌표로 계산한 칸
 OPEN_AT = 1000   # 이 이상이면 열기 (학교보건법 기준)
 WARN_AT = 800    # 이 이상이면 곧 환기
 CLOSE_AT = 500   # 연 뒤 이 아래로 내려오면 닫기 (바깥 공기 약 420ppm)
+GAS_ALARM = 400  # MQ-2 가스센서 경보 기준 (0~1023 센서 지수, 아두이노와 같은 값)
 
 st.set_page_config(page_title=f"{ROOM} 공기 현황", page_icon="🪟", layout="centered")
 st.markdown("""
@@ -217,6 +218,7 @@ TESTS = {
     "1": {"co2": 1150, "pm25": 12, "pm10": 25, "was_open": False, "name": "① 창문 5분 열기 (실내 1,150ppm · 바깥 초미세먼지 좋음 12)"},
     "2": {"co2": 1150, "pm25": 48, "pm10": 80, "was_open": False, "name": "② 복도 문만 짧게 (실내 1,150ppm · 바깥 초미세먼지 나쁨 48)"},
     "3": {"co2": 480, "pm25": 12, "pm10": 25, "was_open": True, "name": "③ 이제 닫기 (1,150ppm에서 환기 → 480ppm으로 내려옴)"},
+    "4": {"co2": 600, "pm25": 12, "pm10": 25, "was_open": False, "gas": 620, "name": "④ 가스 감지 (가스센서 620 · 기준 400)"},
 }
 
 
@@ -481,10 +483,17 @@ def now_panel():
         air = {"pm25": case["pm25"], "pm10": case["pm10"], "time": "시험값"}
         wx = dict(wx, rain=0) if wx else wx      # 시험 때는 비 조건을 빼고 미세먼지만 봄
         was_open = case["was_open"]
+        r = dict(r, gas=case.get("gas", r.get("gas")))
     else:
         was_open = r["co2"] < OPEN_AT and was_high()
 
-    color, head, sub = judge(r["co2"], air, wx, was_open)
+    gas_v = r.get("gas")   # MQ-2 가스센서 (표에 gas 칸이 없거나 센서가 없으면 None)
+    if gas_v is not None and gas_v >= GAS_ALARM:   # 가스는 공기 판단보다 먼저 (안전)
+        color, head, sub = ("#B91C1C", "🚨 가스 감지 · 불씨 확인하고 창문 열기",
+                            f"가스센서 값이 {gas_v}로 기준 {GAS_ALARM}을 넘었어요. "
+                            "가스레인지·라이터를 확인하고 창문을 열어 주세요.")
+    else:
+        color, head, sub = judge(r["co2"], air, wx, was_open)
     st.markdown(f'<div class="lamp" style="background:{color}"><h2>{head}</h2><p>{sub}</p></div>',
                 unsafe_allow_html=True)
     ai_panel(r["co2"], r["temp"], r["hum"], air, wx, head)
@@ -541,6 +550,15 @@ def now_panel():
               [("외부", "pt", pv, f"{pv} ㎍/㎥" if pv is not None else "정보 없음", False),
                ("실내", "none", None, "재지 않아요", True)])),
         unsafe_allow_html=True)
+
+    if gas_v is not None:
+        v_gas = ("감지!", BAD) if gas_v >= GAS_ALARM else ("정상", GOOD)
+        st.markdown(cmp_card(
+            "가스 (MQ-2 센서)", v_gas,
+            f"0~1023 센서 값 (ppm 아님) · 클수록 가스가 많아요 · {GAS_ALARM} 넘으면 경보",
+            track(0, 1000, 200, (0, GAS_ALARM), f"정상 ~{GAS_ALARM}",
+                  [("실내", "pt", gas_v, f"{gas_v}", False)], fmt=lambda x: f"{int(x)}")),
+            unsafe_allow_html=True)
 
     src = []
     if air:

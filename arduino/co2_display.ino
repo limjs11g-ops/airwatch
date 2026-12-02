@@ -2,6 +2,9 @@
 // 시연용 기준: 초록 <600, 노랑 600~799, 빨강 800+
 // 라즈베리파이가 USB로 CO2 숫자를 보내 준다 (예: "823" + 줄바꿈)
 // 15초 동안 숫자가 안 오면 연습 모드(450↔1000 오르내림)로 움직인다
+// MQ-2 가스센서(A0): 2초마다 읽어 라즈베리파이로 "GAS 312" 처럼 보낸다
+//   값은 0~1023 (ppm 아님, 클수록 가스가 많음). 400을 넘으면 가스 경보
+//   켜고 1분은 센서를 데우는 시간이라 경보를 울리지 않는다
 
 // ===== 1. 설정 =====
 #include <Wire.h>
@@ -14,6 +17,7 @@ const int YELLOW = 10;
 const int RED    = 11;
 const int FAN    = 7;
 const int BUZZER = 8;
+const int GAS    = A0;        // MQ-2 AO 핀 (VCC→5V, GND→GND)
 
 const int RELAY_ON  = LOW;    // 이 릴레이는 LOW일 때 켜진다
 const int RELAY_OFF = HIGH;
@@ -22,17 +26,25 @@ const int WARN_AT = 600;
 const int OPEN_AT = 800;
 const int GAP     = 20;       // 경계에서 깜빡이지 않게 내려갈 때는 20 더 내려가야 바뀜
 
+const int GAS_ALARM = 400;    // 가스 경보 기준 (깨끗한 공기 값을 보고 조정)
+const int GAS_GAP   = 50;     // 경보가 풀리려면 350 아래로 내려가야 함
+const unsigned long GAS_WARMUP = 60000;   // 켜고 1분은 데우는 시간
+
 int co2 = 450;
 int step = 10;
 int level = 0;                // 0 초록, 1 노랑, 2 빨강
 bool fanOn = false;
 unsigned long lastReal = 0;
 unsigned long lastWake = 0;
+int gas = 0;
+bool gasAlarm = false;
+unsigned long lastGas = 0;
 
 void wakeLcd();
 void show();
 void updateLevel();
 void playSound(int from, int to);
+void readGas();
 
 // ===== 2. 켜질 때 한 번 =====
 void setup() {
@@ -76,6 +88,12 @@ void loop() {
     show();
   }
 
+  // 가스센서: 2초마다
+  if (millis() - lastGas >= 2000) {
+    lastGas = millis();
+    readGas();
+  }
+
   // 연습 모드
   if (lastReal == 0 || millis() - lastReal > 15000) {
     co2 += step;
@@ -88,6 +106,22 @@ void loop() {
 }
 
 // ===== 4. 도우미 =====
+void readGas() {
+  long sum = 0;
+  for (int i = 0; i < 10; i++) sum += analogRead(GAS);   // 10번 재서 평균 (튀는 값 줄이기)
+  gas = sum / 10;
+  if (millis() < GAS_WARMUP) return;                     // 데우는 중에는 보내지도 울리지도 않음
+
+  Serial.print("GAS ");
+  Serial.println(gas);                                   // 라즈베리파이로 보냄
+
+  bool old = gasAlarm;
+  if (!gasAlarm && gas >= GAS_ALARM) gasAlarm = true;
+  if (gasAlarm && gas < GAS_ALARM - GAS_GAP) gasAlarm = false;
+  if (gasAlarm) tone(BUZZER, 2000, 150);                  // 경보 중에는 2초마다 "삑"
+  if (gasAlarm != old) show();
+}
+
 void updateLevel() {
   int old = level;
   if (level == 0 && co2 >= WARN_AT) level = 1;
@@ -131,15 +165,20 @@ void show() {
   lcd.print(" ppm    ");
 
   lcd.setCursor(0, 1);
-  if (level == 2)      lcd.print("OPEN WINDOW!    ");
+  if (gasAlarm) {
+    lcd.print("GAS ALARM! ");
+    lcd.print(gas);
+    lcd.print("    ");
+  }
+  else if (level == 2) lcd.print("OPEN WINDOW!    ");
   else if (level == 1) lcd.print("WARNING         ");
   else                 lcd.print("GOOD            ");
 
-  digitalWrite(GREEN,  level == 0 ? HIGH : LOW);
-  digitalWrite(YELLOW, level == 1 ? HIGH : LOW);
-  digitalWrite(RED,    level == 2 ? HIGH : LOW);
+  digitalWrite(GREEN,  !gasAlarm && level == 0 ? HIGH : LOW);
+  digitalWrite(YELLOW, !gasAlarm && level == 1 ? HIGH : LOW);
+  digitalWrite(RED,    gasAlarm || level == 2 ? HIGH : LOW);   // 가스 경보면 무조건 빨강
 
   if (level == 2) fanOn = true;      // 빨강이면 팬 켜기
   if (level == 0) fanOn = false;     // 초록으로 돌아와야 끄기
-  digitalWrite(FAN, fanOn ? RELAY_ON : RELAY_OFF);
+  digitalWrite(FAN, (fanOn || gasAlarm) ? RELAY_ON : RELAY_OFF);   // 가스 경보면 팬도 켜기
 }

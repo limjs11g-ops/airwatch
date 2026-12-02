@@ -3,6 +3,7 @@
 # 저장: ① 내 DB  ② 날짜별 CSV  ③ Supabase indoor 표 (기록)
 # 1분마다: Supabase latest 표에 "지금 값" 덮어쓰기 (웹 실시간 화면용)
 # 5초마다: USB로 꽂힌 아두이노(모형집)에 이산화탄소 숫자 보내기 → 전광판·LED·창문
+# 아두이노가 보내는 "GAS 312" (MQ-2 가스센서, 0~1023)를 받아 Supabase에 같이 올림
 
 import csv
 import glob
@@ -110,6 +111,9 @@ def cloud(table, rows, conflict):
 
 
 arduino = None
+gas = None          # 아두이노가 보낸 가장 최근 가스 값 (MQ-2, 0~1023)
+gas_at = 0          # 그 값을 받은 시각
+arduino_buf = ""    # 아두이노가 보낸 글자를 줄바꿈까지 모아 두는 곳
 
 
 def to_arduino(co2):
@@ -133,6 +137,36 @@ def to_arduino(co2):
         except Exception:
             pass
         arduino = None
+
+
+def from_arduino():
+    """아두이노가 보낸 줄 중 "GAS 312" 를 찾아 가스 값으로 저장. 없거나 실패해도 멈추지 않는다."""
+    global gas, gas_at, arduino_buf
+    if arduino is None:
+        return
+    try:
+        if arduino.in_waiting:
+            arduino_buf += arduino.read(arduino.in_waiting).decode("utf-8", "ignore")
+            *lines, arduino_buf = arduino_buf.split("\n")
+            for line in lines:
+                parts = line.strip().split()
+                if len(parts) == 2 and parts[0] == "GAS" and parts[1].isdigit():
+                    gas, gas_at = int(parts[1]), time.time()
+    except Exception as e:
+        print("아두이노 읽기 실패:", e, flush=True)
+
+
+def gas_now():
+    """30초 안에 받은 가스 값만 '지금 값'으로 인정 (센서가 빠졌으면 None)"""
+    return gas if gas is not None and time.time() - gas_at < 30 else None
+
+
+def cloud_with_gas(table, row, conflict):
+    """가스 값을 붙여 올리고, 표에 gas 칸이 아직 없어서 실패하면 가스 없이 다시 올린다."""
+    g = gas_now()
+    if g is not None and cloud(table, [dict(row, gas=g)], conflict):
+        return True
+    return cloud(table, [row], conflict)
 
 
 button_a = Button(17, bounce_time=0.2)
@@ -175,6 +209,7 @@ while True:
             temp = round(sensor.temperature, 1)
             hum = round(sensor.relative_humidity, 1)
             to_arduino(co2)
+        from_arduino()
     except Exception as e:
         print("센서 응답 없음, 다시 연결:", e, flush=True)
         time.sleep(2)
@@ -191,17 +226,18 @@ while True:
         if due:
             save_csv(now, co2, temp, hum)
             ok = save_db(now, co2, temp, hum)
-            up = cloud("indoor", [{"room_id": ROOM_ID, "measured_at": when, "co2": co2,
-                                   "temp": temp, "hum": hum, "interval_min": interval}],
-                       "room_id,measured_at")
+            up = cloud_with_gas("indoor", {"room_id": ROOM_ID, "measured_at": when, "co2": co2,
+                                           "temp": temp, "hum": hum, "interval_min": interval},
+                                "room_id,measured_at")
             last_saved = stamp
             first = False
             print(f"{stamp}  기록  CO2 {co2}ppm  {temp}C  {hum}%  "
+                  f"가스 {gas_now() if gas_now() is not None else '-'}  "
                   f"DB {'O' if ok else 'X'}  올림 {'O' if up else 'X'}", flush=True)
 
         if live:
-            cloud("latest", [{"room_id": ROOM_ID, "measured_at": when,
-                              "co2": co2, "temp": temp, "hum": hum}], "room_id")
+            cloud_with_gas("latest", {"room_id": ROOM_ID, "measured_at": when,
+                                      "co2": co2, "temp": temp, "hum": hum}, "room_id")
             last_live = stamp
 
     time.sleep(1)
