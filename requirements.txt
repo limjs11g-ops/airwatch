@@ -4,3 +4,4 @@ altair
 requests
 folium
 streamlit-folium
+streamlit-sortables
