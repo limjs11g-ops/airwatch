@@ -38,6 +38,15 @@ st.markdown("""
 .mid {font-size: 36px; font-weight: 800;}
 .small {font-size: 26px; font-weight: 800;}
 .note {font-size: 13px; color: #6B7280; margin-top: 4px;}
+.bn {display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 10px; margin: 0 0 18px;}
+.bn .t {border: 1px solid rgba(128,128,128,.3); border-radius: 16px; padding: 12px 14px;}
+.bn .t1 {grid-row: span 2; display: flex; flex-direction: column; justify-content: center;}
+.bn .lb {font-size: 13px; color: #6B7280; font-weight: 700;}
+.bn .n1 {font-size: 68px; font-weight: 900; line-height: 1; margin: 6px 0 2px;}
+.bn .n {font-size: 32px; font-weight: 900; line-height: 1.15; margin-top: 2px;}
+.bn .u {font-size: 15px; font-weight: 700; color: #6B7280; margin-left: 3px;}
+.bn .s {font-size: 12px; margin-top: 3px; color: #6B7280; line-height: 1.4;}
+@media (max-width: 640px) {.bn {grid-template-columns: 1fr 1fr;} .bn .t1 {grid-column: span 2; grid-row: auto;}}
 .gram {font-size: 13px; font-weight: 700; color: #6B7280;}
 .gauge {position: relative; height: 9px; border-radius: 6px; background: rgba(128,128,128,.22); margin-top: 14px;}
 .gauge .fill {position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; opacity: .85;}
@@ -201,6 +210,47 @@ def judge(co2, air, wx, was_open=False):
     if co2 >= WARN_AT:
         return "#E08A00", "🟡 곧 환기가 필요해요", f"{OPEN_AT:,}ppm에 가까워지고 있어요. 쉬는 시간에 열어 주세요."
     return "#2A9D8F", "🟢 공기 좋음 · 닫아 두세요", f"{WARN_AT:,}ppm 아래예요. 닫아 두면 냉난방 열을 아낄 수 있어요."
+
+
+def number_strip(co2, temp, hum, air, wx, gas):
+    """판단 칸 바로 아래 큰 숫자 5칸: 이산화탄소(크게) · 실내 온도 · 실내 습도 · 바깥 초미세먼지 · 가스.
+    숫자 색 = 상태 (초록 좋음 / 주황 주의 / 빨강 위험), 숫자 밑 한 줄 = 왜 그 색인지"""
+    G, W, B, N = "#16A34A", "#D97706", "#DC2626", "#9CA3AF"
+    tile = lambda lb, num, unit, color, sub, cls="t", ncls="n": (
+        f'<div class="{cls}"><div class="lb">{lb}</div>'
+        f'<div class="{ncls}" style="color:{color}">{num}<span class="u">{unit}</span></div>'
+        f'<div class="s">{sub}</div></div>')
+
+    c_col = G if co2 < WARN_AT else W if co2 < OPEN_AT else B
+    c_sub = (f"기준 {OPEN_AT:,} 넘음" if co2 >= OPEN_AT else f"곧 환기 ({WARN_AT}↑)" if co2 >= WARN_AT
+             else f"좋음 · 기준 {OPEN_AT:,} 아래")
+    h = tile("이산화탄소", f"{co2:,}", "ppm", c_col, f"{c_sub} · 바깥(약 420)의 {co2 / 420:.1f}배", "t t1", "n1")
+
+    ot = wx["temp"] if wx and wx.get("temp") is not None else None
+    t_col = G if 18 <= temp <= 20 else W
+    t_sub = ("난방 기준 안" if 18 <= temp <= 20 else
+             f"기준보다 {temp - 20:.1f}℃ 높음" if temp > 20 else f"기준보다 {18 - temp:.1f}℃ 낮음")
+    h += tile("실내 온도", f"{temp:.1f}", "℃", t_col, t_sub + (f" · 바깥 {ot:.1f}℃" if ot is not None else ""))
+
+    h_col = G if 30 <= hum <= 80 else W
+    h_sub = "적당 · 기준 30~80%" if 30 <= hum <= 80 else ("건조" if hum < 30 else "습함") + " · 기준 30~80%"
+    h += tile("실내 습도", f"{hum:.0f}", "%", h_col, h_sub)
+
+    pv = air["pm25"] if air and air.get("pm25") is not None else None
+    if pv is None:
+        h += tile("바깥 초미세먼지", "-", "", N, "정보 없음")
+    else:
+        g, _ = pm25_grade(pv)
+        p_col = G if pv <= 15 else W if pv <= 35 else B
+        h += tile("바깥 초미세먼지", f"{pv}", "㎍/㎥", p_col,
+                  f"{g} · " + ("창문 열어도 됨" if pv <= 35 else "창문 대신 복도 문"))
+
+    if gas is None:
+        h += tile("가스 (MQ-2)", "-", "", N, "센서 값 없음")
+    else:
+        h += tile("가스 (MQ-2)", f"{gas}", "", B if gas >= GAS_ALARM else G,
+                  ("감지! " if gas >= GAS_ALARM else "정상 · ") + f"기준 {GAS_ALARM} (0~1023)")
+    return f'<div class="bn">{h}</div>'
 
 
 def was_high(minutes=60):
@@ -496,6 +546,7 @@ def now_panel():
         color, head, sub = judge(r["co2"], air, wx, was_open)
     st.markdown(f'<div class="lamp" style="background:{color}"><h2>{head}</h2><p>{sub}</p></div>',
                 unsafe_allow_html=True)
+    st.markdown(number_strip(r["co2"], r["temp"], r["hum"], air, wx, gas_v), unsafe_allow_html=True)
     ai_panel(r["co2"], r["temp"], r["hum"], air, wx, head)
 
     ot_v = wx["temp"] if wx and wx["temp"] is not None else None
