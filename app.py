@@ -11,6 +11,11 @@ import pandas as pd
 import requests
 import streamlit as st
 
+try:   # 끌어서 순서 바꾸기 부품 (없어도 웹은 기본 순서로 동작)
+    from streamlit_sortables import sort_items
+except Exception:
+    sort_items = None
+
 URL = "https://tprfmmompqsjzphfvfyw.supabase.co/rest/v1"
 KEY = "sb_publishable_Uzj5v0HgZ7Fke9J8jVA5FQ_h25mN-Hm"   # 읽기 전용 공개 열쇠
 KST = timezone(timedelta(hours=9))
@@ -212,45 +217,82 @@ def judge(co2, air, wx, was_open=False):
     return "#2A9D8F", "🟢 공기 좋음 · 닫아 두세요", f"{WARN_AT:,}ppm 아래예요. 닫아 두면 냉난방 열을 아낄 수 있어요."
 
 
-def number_strip(co2, temp, hum, air, wx, gas):
-    """판단 칸 바로 아래 큰 숫자 5칸: 이산화탄소(크게) · 실내 온도 · 실내 습도 · 바깥 초미세먼지 · 가스.
+# ───────── 가연성 가스 → ppm 추정 (LPG · 라이터 가스 기준) ─────────
+# MQ-2 데이터시트의 LPG 곡선을 두 점(200ppm, 10,000ppm)으로 근사한 널리 쓰이는 식.
+# 깨끗한 공기에서 Rs/R0 = 9.83. 모듈의 부하저항(RL)은 나눗셈에서 지워져서 몰라도 된다.
+LPG_CURVE = (2.3, 0.21, -0.47)   # (log10 200ppm, 그때의 log10 Rs/R0, 기울기)
+CLEAN_RATIO = 9.83
+
+
+def gas_ppm(raw, base):
+    """센서 값(0~1023)과 깨끗한 공기 값으로 LPG 기준 ppm 추정. 계산할 수 없으면 None"""
+    if raw is None or base is None or not (0 < raw < 1023) or not (0 < base < 1023):
+        return None
+    ratio = ((1023 - raw) / raw) / ((1023 - base) / base) * CLEAN_RATIO
+    x, y, m = LPG_CURVE
+    return 10 ** ((math.log10(ratio) - y) / m + x)
+
+
+def ppm_text(p):
+    if p is None:
+        return None
+    if p < 200:
+        return "200ppm 미만"
+    if p > 10000:
+        return "10,000ppm 넘음"
+    return f"약 {p:,.0f}ppm"
+
+
+def number_strip(s, order):
+    """판단 칸 아래 큰 숫자 5칸. order 순서대로 그리고, 맨 앞 칸을 크게.
     숫자 색 = 상태 (초록 좋음 / 주황 주의 / 빨강 위험), 숫자 밑 한 줄 = 왜 그 색인지"""
     G, W, B, N = "#16A34A", "#D97706", "#DC2626", "#9CA3AF"
-    tile = lambda lb, num, unit, color, sub, cls="t", ncls="n": (
-        f'<div class="{cls}"><div class="lb">{lb}</div>'
-        f'<div class="{ncls}" style="color:{color}">{num}<span class="u">{unit}</span></div>'
-        f'<div class="s">{sub}</div></div>')
+    r, air, wx, gas, gp = s["r"], s["air"], s["wx"], s["gas"], s["gas_ppm"]
+    co2, temp, hum = r["co2"], r["temp"], r["hum"]
+    t = {}
 
     c_col = G if co2 < WARN_AT else W if co2 < OPEN_AT else B
     c_sub = (f"기준 {OPEN_AT:,} 넘음" if co2 >= OPEN_AT else f"곧 환기 ({WARN_AT}↑)" if co2 >= WARN_AT
              else f"좋음 · 기준 {OPEN_AT:,} 아래")
-    h = tile("이산화탄소", f"{co2:,}", "ppm", c_col, f"{c_sub} · 바깥(약 420)의 {co2 / 420:.1f}배", "t t1", "n1")
+    t["co2"] = ("이산화탄소", f"{co2:,}", "ppm", c_col, f"{c_sub} · 바깥(약 420)의 {co2 / 420:.1f}배")
 
     ot = wx["temp"] if wx and wx.get("temp") is not None else None
-    t_col = G if 18 <= temp <= 20 else W
     t_sub = ("난방 기준 안" if 18 <= temp <= 20 else
              f"기준보다 {temp - 20:.1f}℃ 높음" if temp > 20 else f"기준보다 {18 - temp:.1f}℃ 낮음")
-    h += tile("실내 온도", f"{temp:.1f}", "℃", t_col, t_sub + (f" · 바깥 {ot:.1f}℃" if ot is not None else ""))
+    t["temp"] = ("실내 온도", f"{temp:.1f}", "℃", G if 18 <= temp <= 20 else W,
+                 t_sub + (f" · 바깥 {ot:.1f}℃" if ot is not None else ""))
 
-    h_col = G if 30 <= hum <= 80 else W
     h_sub = "적당 · 기준 30~80%" if 30 <= hum <= 80 else ("건조" if hum < 30 else "습함") + " · 기준 30~80%"
-    h += tile("실내 습도", f"{hum:.0f}", "%", h_col, h_sub)
+    t["hum"] = ("실내 습도", f"{hum:.0f}", "%", G if 30 <= hum <= 80 else W, h_sub)
 
     pv = air["pm25"] if air and air.get("pm25") is not None else None
     if pv is None:
-        h += tile("바깥 초미세먼지", "-", "", N, "정보 없음")
+        t["pm"] = ("바깥 초미세먼지", "-", "", N, "정보 없음")
     else:
         g, _ = pm25_grade(pv)
-        p_col = G if pv <= 15 else W if pv <= 35 else B
-        h += tile("바깥 초미세먼지", f"{pv}", "㎍/㎥", p_col,
-                  f"{g} · " + ("창문 열어도 됨" if pv <= 35 else "창문 대신 복도 문"))
+        t["pm"] = ("바깥 초미세먼지", f"{pv}", "㎍/㎥", G if pv <= 15 else W if pv <= 35 else B,
+                   f"{g} · " + ("창문 열어도 됨" if pv <= 35 else "창문 대신 복도 문"))
 
     if gas is None:
-        h += tile("가스 (MQ-2)", "-", "", N, "센서 값 없음")
+        t["gas"] = ("가연성 가스", "-", "", N, "센서 값 없음")
     else:
-        h += tile("가스 (MQ-2)", f"{gas}", "", B if gas >= GAS_ALARM else G,
-                  ("감지! " if gas >= GAS_ALARM else "정상 · ") + f"기준 {GAS_ALARM} (0~1023)")
+        head = "감지! " if gas >= GAS_ALARM else "정상 · "
+        col = B if gas >= GAS_ALARM else G
+        if gp is None:
+            t["gas"] = ("가연성 가스", f"{gas}", "", col, head + "센서 값 0~1023 · ppm은 기준값 모으는 중")
+        else:
+            num = "<200" if gp < 200 else ">1만" if gp > 10000 else f"{gp:,.0f}"
+            t["gas"] = ("가연성 가스", num, "ppm", col, head + f"LPG(라이터 가스) 기준 추정 · 센서 {gas}")
+
+    h = ""
+    for i, k in enumerate(order):
+        lb, num, unit, color, sub = t[k]
+        cls, ncls = ("t t1", "n1") if i == 0 else ("t", "n")
+        h += (f'<div class="{cls}"><div class="lb">{lb}</div>'
+              f'<div class="{ncls}" style="color:{color}">{num}<span class="u">{unit}</span></div>'
+              f'<div class="s">{sub}</div></div>')
     return f'<div class="bn">{h}</div>'
+
 
 
 def was_high(minutes=60):
@@ -268,7 +310,7 @@ TESTS = {
     "1": {"co2": 1150, "pm25": 12, "pm10": 25, "was_open": False, "name": "① 창문 5분 열기 (실내 1,150ppm · 바깥 초미세먼지 좋음 12)"},
     "2": {"co2": 1150, "pm25": 48, "pm10": 80, "was_open": False, "name": "② 복도 문만 짧게 (실내 1,150ppm · 바깥 초미세먼지 나쁨 48)"},
     "3": {"co2": 480, "pm25": 12, "pm10": 25, "was_open": True, "name": "③ 이제 닫기 (1,150ppm에서 환기 → 480ppm으로 내려옴)"},
-    "4": {"co2": 600, "pm25": 12, "pm10": 25, "was_open": False, "gas": 620, "name": "④ 가스 감지 (가스센서 620 · 기준 400)"},
+    "4": {"co2": 600, "pm25": 12, "pm10": 25, "was_open": False, "gas": 620, "gas_base": 180, "name": "④ 가스 감지 (가스센서 620 · 기준 400)"},
 }
 
 
@@ -510,16 +552,79 @@ def ai_panel(co2, temp, hum, air, wx, head):
                 f'</div>', unsafe_allow_html=True)
 
 
-@st.fragment(run_every="60s")
-def now_panel():
+# ───────── 화면 배치: 끌어서 순서 바꾸기 (순서는 주소 뒤 ?s= ?n= ?c= 에 저장) ─────────
+SECTIONS = {"judge": "🚦 지금 판단 · 큰 숫자", "ai": "🤖 AI 한 줄 브리핑", "now": "📊 지금 공기 (실내·외부 비교)",
+            "day": "📈 하루 기록", "map": "📍 어디서 잰 값인가요", "pattern": "🗓️ 요일·시간 패턴"}
+TILES = {"co2": "이산화탄소", "temp": "실내 온도", "hum": "실내 습도", "pm": "바깥 초미세먼지", "gas": "가연성 가스"}
+CARDS = {"co2": "이산화탄소", "temp": "온도", "hum": "습도", "pm": "초미세먼지", "gas": "가연성 가스"}
+LAYOUTS = [("s", "큰 구간 순서 (위 → 아래)", SECTIONS, "vertical"),
+           ("n", "큰 숫자 칸 순서 (맨 앞 칸이 크게)", TILES, "horizontal"),
+           ("c", "지금 공기 카드 순서", CARDS, "horizontal")]
+
+
+def get_order(param, table):
+    """주소에 저장된 순서. 잘못됐거나 없으면 기본 순서"""
+    v = st.query_params.get(param, "")
+    ids = v.split("-") if v else []
+    return ids if sorted(ids) == sorted(table) else list(table)
+
+
+def layout_editor():
+    with st.expander("🧩 화면 배치 바꾸기 — 마우스로 끌어서 순서를 바꿔요"):
+        if sort_items is None:
+            st.info("끌어 옮기기 부품이 아직 설치되지 않았어요. 기본 순서로 보여 줘요.")
+            return
+        st.caption("칸을 마우스로 잡고 끌어 놓으세요. 바꾼 순서는 이 주소에 저장돼서, 새로고침해도 그대로예요.")
+        ver = st.session_state.get("layout_ver", 0)          # '처음 순서로'를 누르면 부품을 새로 만듦
+        for param, title, table, direction in LAYOUTS:
+            cur = get_order(param, table)
+            got = sort_items([table[i] for i in cur], header=title, direction=direction,
+                             key=f"sort_{param}_{ver}")
+            ids = [next(k for k, v in table.items() if v == lab) for lab in got]
+            if ids != cur:
+                if ids == list(table):
+                    del st.query_params[param]
+                else:
+                    st.query_params[param] = "-".join(ids)
+                st.rerun()
+        if st.button("↺ 처음 순서로"):
+            for param, *_ in LAYOUTS:
+                if param in st.query_params:
+                    del st.query_params[param]
+            st.session_state["layout_ver"] = ver + 1
+            st.rerun()
+
+
+# ───────── 지금 값: 세 구간이 같이 쓰는 자료 (1분마다 새로) ─────────
+@st.cache_data(ttl=50, show_spinner=False)
+def latest_rows():
+    return get("latest?select=*&room_id=eq.1")
+
+
+@st.cache_data(ttl=50, show_spinner=False)
+def was_high_cached():
+    return was_high()
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def gas_clean(since_iso):
+    """최근 24시간 가스 기록 중 가장 낮은 값 = 깨끗한 공기 값으로 봄 (기록이 없으면 None)"""
     try:
-        rows = get("latest?select=*&room_id=eq.1")
+        rows = get("indoor?select=gas&room_id=eq.1&gas=not.is.null"
+                   f"&measured_at=gte.{since_iso.replace('+', '%2B')}&order=gas.asc&limit=1")
+        return rows[0]["gas"] if rows else None
     except Exception:
-        st.error("자료를 불러오지 못했어요. 잠시 뒤 다시 시도해요.")
-        return
+        return None
+
+
+def now_state():
+    """(자료, 오류 글자). 시연 모드(?test=)도 여기서 처리"""
+    try:
+        rows = latest_rows()
+    except Exception:
+        return None, "자료를 불러오지 못했어요. 잠시 뒤 다시 시도해요."
     if not rows:
-        st.info("아직 올라온 값이 없어요.")
-        return
+        return None, "아직 올라온 값이 없어요."
     r = rows[0]
     t = datetime.fromisoformat(r["measured_at"]).astimezone(KST)
     ago = int((datetime.now(KST) - t).total_seconds() // 60)
@@ -527,36 +632,68 @@ def now_panel():
 
     case = TESTS.get(st.query_params.get("test", ""))
     if case:
-        st.info(f"🧪 **시연 모드** — {case['name']}  \n실제 측정값이 아니라 시험용 값이에요. "
-                "주소 뒤의 `?test=` 를 지우면 실제 값으로 돌아가요.")
-        r = dict(r, co2=case["co2"])
+        r = dict(r, co2=case["co2"], gas=case.get("gas", r.get("gas")))
         air = {"pm25": case["pm25"], "pm10": case["pm10"], "time": "시험값"}
         wx = dict(wx, rain=0) if wx else wx      # 시험 때는 비 조건을 빼고 미세먼지만 봄
         was_open = case["was_open"]
-        r = dict(r, gas=case.get("gas", r.get("gas")))
+        base = case.get("gas_base")
     else:
-        was_open = r["co2"] < OPEN_AT and was_high()
+        was_open = r["co2"] < OPEN_AT and was_high_cached()
+        since = (datetime.now(KST) - timedelta(hours=24)).replace(minute=0, second=0, microsecond=0)
+        base = gas_clean(since.isoformat())
 
-    gas_v = r.get("gas")   # MQ-2 가스센서 (표에 gas 칸이 없거나 센서가 없으면 None)
+    gas_v = r.get("gas")   # MQ-2 가연성 가스 센서 (표에 gas 칸이 없거나 센서가 없으면 None)
+    if gas_v is not None and base is not None:
+        base = min(base, gas_v)
+    gp = gas_ppm(gas_v, base)
     if gas_v is not None and gas_v >= GAS_ALARM:   # 가스는 공기 판단보다 먼저 (안전)
         color, head, sub = ("#B91C1C", "🚨 가스 감지 · 불씨 확인하고 창문 열기",
-                            f"가스센서 값이 {gas_v}로 기준 {GAS_ALARM}을 넘었어요. "
-                            "가스레인지·라이터를 확인하고 창문을 열어 주세요.")
+                            f"가스센서 값이 {gas_v}로 기준 {GAS_ALARM}을 넘었어요"
+                            + (f" (LPG 기준 {ppm_text(gp)} 추정)" if gp is not None else "")
+                            + ". 가스레인지·라이터를 확인하고 창문을 열어 주세요.")
     else:
         color, head, sub = judge(r["co2"], air, wx, was_open)
-    st.markdown(f'<div class="lamp" style="background:{color}"><h2>{head}</h2><p>{sub}</p></div>',
-                unsafe_allow_html=True)
-    st.markdown(number_strip(r["co2"], r["temp"], r["hum"], air, wx, gas_v), unsafe_allow_html=True)
-    ai_panel(r["co2"], r["temp"], r["hum"], air, wx, head)
+    return dict(r=r, t=t, ago=ago, air=air, wx=wx, case=case, color=color, head=head, sub=sub,
+                gas=gas_v, gas_ppm=gp), None
 
+
+@st.fragment(run_every="60s")
+def block_judge():
+    s, err = now_state()
+    if err:
+        st.info(err)
+        return
+    if s["case"]:
+        st.info(f"🧪 **시연 모드** — {s['case']['name']}  \n실제 측정값이 아니라 시험용 값이에요. "
+                "주소 뒤의 `?test=` 를 지우면 실제 값으로 돌아가요.")
+    st.markdown(f'<div class="lamp" style="background:{s["color"]}"><h2>{s["head"]}</h2><p>{s["sub"]}</p></div>',
+                unsafe_allow_html=True)
+    st.markdown(number_strip(s, get_order("n", TILES)), unsafe_allow_html=True)
+    if s["ago"] >= 5:
+        st.warning(f"⚠️ {s['t']:%m월 %d일 %H:%M} 측정 · {s['ago']}분 동안 새 값이 없어요. "
+                   "라즈베리파이 연결을 확인해 주세요.")
+
+
+@st.fragment(run_every="60s")
+def block_ai():
+    s, err = now_state()
+    if err:
+        return
+    r = s["r"]
+    ai_panel(r["co2"], r["temp"], r["hum"], s["air"], s["wx"], s["head"])
+
+
+@st.fragment(run_every="60s")
+def block_now():
+    s, err = now_state()
+    if err:
+        st.info(err)
+        return
+    r, air, wx, gas_v, gp, t, ago = s["r"], s["air"], s["wx"], s["gas"], s["gas_ppm"], s["t"], s["ago"]
     ot_v = wx["temp"] if wx and wx["temp"] is not None else None
     ip = hum20(r["temp"], r["hum"])
     op = hum20(wx["temp"], wx["hum"]) if wx and wx["temp"] is not None and wx["hum"] is not None else None
     pv = air["pm25"] if air else None
-
-    when = f"{t:%m월 %d일 %H:%M} 측정"
-    if ago >= 5:
-        st.warning(f"⚠️ {when} · {ago}분 동안 새 값이 없어요. 라즈베리파이 연결을 확인해 주세요.")
 
     st.markdown("**지금 공기**")
     st.markdown('<div class="sub2">한 카드 안에서 외부와 실내를 같은 눈금으로 나란히 비교해요</div>' + LEGEND,
@@ -569,64 +706,59 @@ def now_panel():
     g, _ = pm25_grade(pv)
     v_pm = (g, GOOD if pv is not None and pv <= 15 else WARN if pv is not None and pv <= 35 else BAD) \
         if pv is not None else ("정보 없음", "#6B7280")
-    k1, k2 = st.columns(2)
-    k1.markdown(cmp_card(
-        "이산화탄소", v_co2, f"숨 쉬면 올라가요 · {OPEN_AT:,} 넘으면 창문 열기 · 외부는 보통 약 420",
-        track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
-              [("외부", "pt", 420, "약 420", True), ("실내", "pt", c, f"{c:,}", False)],
-              fmt=lambda x: f"{int(x):,}", diff=gap_text(c - 420, "", "약 "))),
-        unsafe_allow_html=True)
-    k2.markdown(cmp_card(
-        "온도", v_t, "난방 기준 18~20℃" + (f" · 외부와 {abs(tv - ot_v):.1f}℃ 차이" if ot_v is not None else ""),
-        track(-10, 30, 10, (18, 20), "난방 기준 18~20",
-              [("외부", "pt", ot_v, f"{ot_v:.1f}℃" if ot_v is not None else "정보 없음", False),
-               ("실내", "pt", tv, f"{tv:.1f}℃", False)],
-              diff=gap_text(tv - ot_v, "℃", digits=1) if ot_v is not None else None)),
-        unsafe_allow_html=True)
-    k3, k4 = st.columns(2)
-    k3.markdown(cmp_card(
-        "습도 (20℃로 맞춰 본 값)", v_h,
-        f"실내 {abs_hum(tv, r['hum']):.1f} g/㎥ · 상대습도 {r['hum']:.0f}% · 같은 온도로 맞춰야 바로 비교돼요",
-        track(0, 100, 20, (30, 80), "적정 30~80%",
-              [("외부", "pt", op, f"{op:.0f}%" if op is not None else "정보 없음", False),
-               ("실내", "pt", ip, f"{ip:.0f}%", False)], fmt=PCT,
-              diff=gap_text(ip - op, "%p") if op is not None else None)),
-        unsafe_allow_html=True)
     pm_sub = f"35 넘으면 창문 대신 복도 문만 짧게 · 미세먼지 {air['pm10'] if air and air['pm10'] is not None else '-'}"
     if air and air.get("old"):
         pm_sub += f" · {air['time'][-5:]} 값"
-    k4.markdown(cmp_card(
-        "초미세먼지", v_pm, pm_sub,
-        track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
-              [("외부", "pt", pv, f"{pv} ㎍/㎥" if pv is not None else "정보 없음", False),
-               ("실내", "none", None, "재지 않아요", True)])),
-        unsafe_allow_html=True)
 
+    cards = {
+        "co2": cmp_card(
+            "이산화탄소", v_co2, f"숨 쉬면 올라가요 · {OPEN_AT:,} 넘으면 창문 열기 · 외부는 보통 약 420",
+            track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
+                  [("외부", "pt", 420, "약 420", True), ("실내", "pt", c, f"{c:,}", False)],
+                  fmt=lambda x: f"{int(x):,}", diff=gap_text(c - 420, "", "약 "))),
+        "temp": cmp_card(
+            "온도", v_t, "난방 기준 18~20℃" + (f" · 외부와 {abs(tv - ot_v):.1f}℃ 차이" if ot_v is not None else ""),
+            track(-10, 30, 10, (18, 20), "난방 기준 18~20",
+                  [("외부", "pt", ot_v, f"{ot_v:.1f}℃" if ot_v is not None else "정보 없음", False),
+                   ("실내", "pt", tv, f"{tv:.1f}℃", False)],
+                  diff=gap_text(tv - ot_v, "℃", digits=1) if ot_v is not None else None)),
+        "hum": cmp_card(
+            "습도 (20℃로 맞춰 본 값)", v_h,
+            f"실내 {abs_hum(tv, r['hum']):.1f} g/㎥ · 상대습도 {r['hum']:.0f}% · 같은 온도로 맞춰야 바로 비교돼요",
+            track(0, 100, 20, (30, 80), "적정 30~80%",
+                  [("외부", "pt", op, f"{op:.0f}%" if op is not None else "정보 없음", False),
+                   ("실내", "pt", ip, f"{ip:.0f}%", False)], fmt=PCT,
+                  diff=gap_text(ip - op, "%p") if op is not None else None)),
+        "pm": cmp_card(
+            "초미세먼지", v_pm, pm_sub,
+            track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
+                  [("외부", "pt", pv, f"{pv} ㎍/㎥" if pv is not None else "정보 없음", False),
+                   ("실내", "none", None, "재지 않아요", True)])),
+    }
     if gas_v is not None:
         v_gas = ("감지!", BAD) if gas_v >= GAS_ALARM else ("정상", GOOD)
-        st.markdown(cmp_card(
-            "가스 (MQ-2 센서)", v_gas,
-            f"0~1023 센서 값 (ppm 아님) · 클수록 가스가 많아요 · {GAS_ALARM} 넘으면 경보",
+        cards["gas"] = cmp_card(
+            "가연성 가스 (MQ-2 센서)", v_gas,
+            f"센서 값 0~1023 · {GAS_ALARM} 넘으면 경보 · "
+            + (f"LPG(라이터 가스) 기준 {ppm_text(gp)} (추정)" if gp is not None
+               else "ppm은 깨끗한 공기 기록이 쌓이면 나와요"),
             track(0, 1000, 200, (0, GAS_ALARM), f"정상 ~{GAS_ALARM}",
-                  [("실내", "pt", gas_v, f"{gas_v}", False)], fmt=lambda x: f"{int(x)}")),
-            unsafe_allow_html=True)
+                  [("실내", "pt", gas_v, f"{gas_v}", False)], fmt=lambda x: f"{int(x)}"))
+
+    order = [k for k in get_order("c", CARDS) if k in cards]
+    for i in range(0, len(order), 2):
+        cols = st.columns(2)
+        for col, k in zip(cols, order[i:i + 2]):
+            col.markdown(cards[k], unsafe_allow_html=True)
 
     src = []
     if air:
         src.append(f"에어코리아 {STATION} {air['time']}")
     if wx:
         src.append(f"기상청 초단기실황 {wx['time']}")
-    st.caption(f"🕒 실내 {when} · {max(ago, 0)}분 전" + (" · 외부 출처: " + " · ".join(src) if src else
+    st.caption(f"🕒 실내 {t:%m월 %d일 %H:%M} 측정 · {max(ago, 0)}분 전" + (" · 외부 출처: " + " · ".join(src) if src else
                " · 공공데이터 열쇠를 넣으면 외부 값이 나와요"))
 
-
-now_panel()
-
-st.divider()
-st.subheader("📈 하루 기록")
-
-today = datetime.now(KST).date()
-day = st.date_input("날짜", value=today, max_value=today, format="YYYY-MM-DD")
 
 
 SERIES = [  # 이름, 실내 열, 외부 열, 색, 기준 아래, 기준 위, 최소 눈금 폭
@@ -924,8 +1056,6 @@ def day_chart(day):
             hide_index=True, width="stretch")
 
 
-day_chart(day)
-
 
 # ───────── 요일·시간 패턴: 언제 답답해지나 ─────────
 DAYS = ["월", "화", "수", "목", "금", "토", "일"]
@@ -1056,13 +1186,28 @@ def map_panel():
                "🟡 지난 날짜 온도·습도(대전 관측소)  \n점에 마우스를 올리면 지금 값이 나와요 · 확대·이동할 수 있어요")
 
 
-st.divider()
-st.subheader("📍 어디서 잰 값인가요")
-map_panel()
-
-st.divider()
-st.subheader("🗓️ 언제 답답해지나 — 요일·시간 패턴")
-pattern_panel()
+# ───────── 화면 그리기: 저장된 순서대로 ─────────
+layout_editor()
+for i, sid in enumerate(get_order("s", SECTIONS)):
+    if i and sid in ("day", "map", "pattern"):
+        st.divider()
+    if sid == "judge":
+        block_judge()
+    elif sid == "ai":
+        block_ai()
+    elif sid == "now":
+        block_now()
+    elif sid == "day":
+        st.subheader("📈 하루 기록")
+        today = datetime.now(KST).date()
+        day = st.date_input("날짜", value=today, max_value=today, format="YYYY-MM-DD")
+        day_chart(day)
+    elif sid == "map":
+        st.subheader("📍 어디서 잰 값인가요")
+        map_panel()
+    elif sid == "pattern":
+        st.subheader("🗓️ 언제 답답해지나 — 요일·시간 패턴")
+        pattern_panel()
 
 st.divider()
 st.caption("기준: 학교보건법 시행규칙 — 이산화탄소 1,000ppm 이하, 난방 온도 18\\~20℃, 습도 30\\~80%  \n"
