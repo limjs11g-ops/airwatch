@@ -11,8 +11,6 @@ import pandas as pd
 import requests
 import streamlit as st
 
-import streamlit.components.v1 as components
-
 URL = "https://tprfmmompqsjzphfvfyw.supabase.co/rest/v1"
 KEY = "sb_publishable_Uzj5v0HgZ7Fke9J8jVA5FQ_h25mN-Hm"   # 읽기 전용 공개 열쇠
 KST = timezone(timedelta(hours=9))
@@ -40,42 +38,6 @@ st.markdown("""
 .mid {font-size: 36px; font-weight: 800;}
 .small {font-size: 26px; font-weight: 800;}
 .note {font-size: 13px; color: #6B7280; margin-top: 4px;}
-.bn {display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 10px; margin: 0 0 18px;}
-.bn .t {border: 1px solid rgba(128,128,128,.3); border-radius: 16px; padding: 12px 14px;}
-.bn .t1 {grid-row: span 2; display: flex; flex-direction: column; justify-content: center;}
-.bn .lb {font-size: 13px; color: #6B7280; font-weight: 700;}
-.bn .n1 {font-size: 68px; font-weight: 900; line-height: 1; margin: 6px 0 2px;}
-.bn .n {font-size: 32px; font-weight: 900; line-height: 1.15; margin-top: 2px;}
-.bn .u {font-size: 15px; font-weight: 700; color: #6B7280; margin-left: 3px;}
-.bn .s {font-size: 12px; margin-top: 3px; color: #6B7280; line-height: 1.4;}
-@media (max-width: 640px) {.bn {grid-template-columns: 1fr 1fr;} .bn .t1 {grid-column: span 2; grid-row: auto;}}
-.strip {margin: 0 0 18px;}
-.strip .bn {margin: 0;}
-.vtg {display: flex; justify-content: flex-end; margin: 0 0 8px;}
-.vtg .aw-vb {font-size: 13px; padding: 4px 12px; border: 1px solid rgba(128,128,128,.4); background: transparent;
-  color: #6B7280; cursor: pointer;}
-.vtg .aw-vb:first-child {border-radius: 8px 0 0 8px;} .vtg .aw-vb:last-child {border-radius: 0 8px 8px 0; border-left: 0;}
-.strip[data-view="h"] .aw-vb[data-v="h"], .strip[data-view="v"] .aw-vb[data-v="v"] {background: rgba(139,92,246,.15);
-  color: #8B5CF6; font-weight: 700;}
-.strip[data-view="h"] .bv, .strip[data-view="v"] .bn {display: none;}
-.bv {display: flex; flex-direction: column; gap: 8px;}
-.bv .r {display: grid; grid-template-columns: minmax(150px, 1.2fr) 150px 1.6fr; align-items: center; gap: 16px;
-  border: 1px solid rgba(128,128,128,.3); border-radius: 14px; padding: 10px 16px;}
-.bv .n {font-size: 30px; font-weight: 900; line-height: 1.1;}
-.bv .r {padding-right: 46px;}
-.bv .lb {font-size: 14px; color: #6B7280; font-weight: 700;}
-.bv .s {font-size: 12px; margin-top: 2px; color: #6B7280; line-height: 1.4;}
-.bv .u {font-size: 15px; font-weight: 700; color: #6B7280; margin-left: 3px;}
-.mb {position: relative; height: 9px; background: rgba(128,128,128,.18); border-radius: 5px; margin-top: 9px;}
-.bv .mb {margin-top: 0;}
-.mb .bd {position: absolute; top: 0; bottom: 0; background: rgba(34,197,94,.35); border-radius: 5px;}
-.mb .lm {position: absolute; top: -4px; bottom: -4px; border-left: 2px dashed #DC2626;}
-.mb .dt {position: absolute; top: 50%; width: 13px; height: 13px; border-radius: 50%; transform: translate(-50%, -50%);
-  border: 2px solid #fff;}
-@media (max-width: 640px) {.bv .r {grid-template-columns: 1fr auto; gap: 6px 12px;} .bv .r .mb {grid-column: span 2;}}
-.cg {display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px;}
-.cg > div > .card.cc {height: calc(100% - 12px);}
-@media (max-width: 640px) {.cg {grid-template-columns: 1fr;}}
 .gram {font-size: 13px; font-weight: 700; color: #6B7280;}
 .gauge {position: relative; height: 9px; border-radius: 6px; background: rgba(128,128,128,.22); margin-top: 14px;}
 .gauge .fill {position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; opacity: .85;}
@@ -241,120 +203,6 @@ def judge(co2, air, wx, was_open=False):
     return "#2A9D8F", "🟢 공기 좋음 · 닫아 두세요", f"{WARN_AT:,}ppm 아래예요. 닫아 두면 냉난방 열을 아낄 수 있어요."
 
 
-# ───────── 가연성 가스 → ppm 추정 (LPG · 라이터 가스 기준) ─────────
-# MQ-2 데이터시트의 LPG 곡선을 두 점(200ppm, 10,000ppm)으로 근사한 널리 쓰이는 식.
-# 깨끗한 공기에서 Rs/R0 = 9.83. 모듈의 부하저항(RL)은 나눗셈에서 지워져서 몰라도 된다.
-LPG_CURVE = (2.3, 0.21, -0.47)   # (log10 200ppm, 그때의 log10 Rs/R0, 기울기)
-CLEAN_RATIO = 9.83
-
-
-def gas_ppm(raw, base):
-    """센서 값(0~1023)과 깨끗한 공기 값으로 LPG 기준 ppm 추정. 계산할 수 없으면 None"""
-    if raw is None or base is None or not (0 < raw < 1023) or not (0 < base < 1023):
-        return None
-    ratio = ((1023 - raw) / raw) / ((1023 - base) / base) * CLEAN_RATIO
-    x, y, m = LPG_CURVE
-    return 10 ** ((math.log10(ratio) - y) / m + x)
-
-
-def gas_pct(raw, base):
-    """영점 맞춘 가스 %: 깨끗한 공기 값 = 0%, 경보 기준(GAS_ALARM) = 100%.
-    MQ-2는 깨끗한 공기에서도 바닥값(약 120)이 있어서 그대로 나누면 깨끗해도 30%처럼 보인다.
-    깨끗한 공기 값을 아직 모르면 바닥값 포함 비율로 (영점 전)"""
-    if raw is None:
-        return None, False
-    if base is not None and base < GAS_ALARM:
-        return max(0.0, (raw - base) / (GAS_ALARM - base) * 100), True
-    return raw / GAS_ALARM * 100, False
-
-
-def ppm_text(p):
-    if p is None:
-        return None
-    if p < 200:
-        return "200ppm 미만"
-    if p > 10000:
-        return "10,000ppm 넘음"
-    return f"약 {p:,.0f}ppm"
-
-
-def mini_bar(v, lo, hi, band, color, lim=None):
-    """숫자 밑 작은 막대: 초록 띠 = 괜찮은 범위, 빨간 점선 = 경보 기준, 점 = 지금 값"""
-    if v is None:
-        return ""
-    p = lambda x: max(0.0, min(100.0, (x - lo) / (hi - lo) * 100))
-    h = f'<div class="mb"><div class="bd" style="left:{p(band[0]):.1f}%;width:{p(band[1]) - p(band[0]):.1f}%"></div>'
-    if lim is not None:
-        h += f'<div class="lm" style="left:{p(lim):.1f}%"></div>'
-    return h + f'<div class="dt" style="left:{p(v):.1f}%;background:{color}"></div></div>'
-
-
-def number_strip(s):
-    """판단 칸 아래 큰 숫자 구간. 가로보기(이산화탄소 크게) / 세로보기(같은 크기 한 줄씩, 작은 것 → 큰 것).
-    숫자 색 = 상태 (초록 좋음 / 주황 주의 / 빨강 위험), 막대 = 기준 안에 있는지 한눈에"""
-    G, W, B, N = "#16A34A", "#D97706", "#DC2626", "#9CA3AF"
-    r, air, wx, gas, gp = s["r"], s["air"], s["wx"], s["gas"], s["gas_ppm"]
-    co2, temp, hum = r["co2"], r["temp"], r["hum"]
-    t = {}   # 이름, 숫자, 단위, 색, 설명, 막대
-
-    ot = wx["temp"] if wx and wx.get("temp") is not None else None
-    t_col = G if 18 <= temp <= 20 else W
-    t_sub = ("난방 기준 18~20℃ 안" if 18 <= temp <= 20 else
-             f"기준보다 {temp - 20:.1f}℃ 높음" if temp > 20 else f"기준보다 {18 - temp:.1f}℃ 낮음")
-    t["temp"] = ("실내 온도", f"{temp:.1f}", "℃", t_col, t_sub + (f" · 바깥 {ot:.1f}℃" if ot is not None else ""),
-                 mini_bar(temp, 10, 30, (18, 20), t_col))
-
-    h_col = G if 30 <= hum <= 80 else W
-    h_sub = "적당 · 기준 30~80%" if 30 <= hum <= 80 else ("건조" if hum < 30 else "습함") + " · 기준 30~80%"
-    t["hum"] = ("실내 습도", f"{hum:.0f}", "%", h_col, h_sub, mini_bar(hum, 0, 100, (30, 80), h_col))
-
-    c_col = G if co2 < WARN_AT else W if co2 < OPEN_AT else B
-    c_sub = (f"기준 {OPEN_AT:,} 넘음" if co2 >= OPEN_AT else f"곧 환기 ({WARN_AT}↑)" if co2 >= WARN_AT
-             else f"좋음 · {OPEN_AT:,} 넘으면 창문 열기")
-    t["co2"] = ("이산화탄소", f"{co2:,}", "ppm", c_col, f"{c_sub} · 바깥(약 420)의 {co2 / 420:.1f}배",
-                mini_bar(co2, 400, 1600, (400, OPEN_AT), c_col, lim=OPEN_AT))
-
-    if gas is None:
-        t["gas"] = ("가연성 가스", "-", "", N, "센서 값 없음", "")
-    else:
-        pct, zeroed = gas_pct(gas, s["gas_base"])   # 깨끗한 공기 0% → 경보 기준 100%
-        g_col = G if pct < 50 else W if gas < GAS_ALARM else B
-        extra = ""
-        if gp is not None and gp >= 200:
-            extra = " · LPG 기준 " + ("1만 ppm 넘음" if gp > 10000 else f"약 {gp:,.0f}ppm") + " (추정)"
-        g_sub = (("경보! " if gas >= GAS_ALARM else "")
-                 + (f"깨끗한 공기 0% → 경보 100% · 센서 {gas}" if zeroed
-                    else f"영점 맞추는 중 (깨끗한 공기 기록 모으는 중) · 센서 {gas}") + extra)
-        t["gas"] = ("가연성 가스", f"{pct:.0f}", "%", g_col, g_sub,
-                    mini_bar(pct, 0, 150, (0, 100), g_col, lim=100))
-
-    pv = air["pm25"] if air and air.get("pm25") is not None else None
-    if pv is None:
-        t["pm"] = ("바깥 초미세먼지", "-", "", N, "정보 없음", "")
-    else:
-        g, _ = pm25_grade(pv)
-        p_col = G if pv <= 15 else W if pv <= 35 else B
-        t["pm"] = ("바깥 초미세먼지", f"{pv}", "㎍/㎥", p_col,
-                   f"{g} · " + ("창문 열어도 됨" if pv <= 35 else "창문 대신 복도 문"),
-                   mini_bar(pv, 0, 80, (0, 35), p_col, lim=35))
-
-    hz = ""
-    for i, k in enumerate(TILES_H):
-        lb, num, unit, color, sub, bar = t[k]
-        cls, ncls = ("t t1", "n1") if i == 0 else ("t", "n")
-        hz += (f'<div class="{cls}" data-k="{k}"><div class="lb">{lb}</div>'
-               f'<div class="{ncls}" style="color:{color}">{num}<span class="u">{unit}</span></div>'
-               f'{bar}<div class="s">{sub}</div></div>')
-    vt = ""
-    for k in TILES_V:
-        lb, num, unit, color, sub, bar = t[k]
-        vt += (f'<div class="r" data-k="{k}"><div><div class="lb">{lb}</div><div class="s">{sub}</div></div>'
-               f'<div class="n" style="color:{color}">{num}<span class="u">{unit}</span></div>{bar}</div>')
-    return (f'<div class="strip" data-view="h"><div class="vtg">'
-            f'<button class="aw-vb" data-v="h">가로보기</button><button class="aw-vb" data-v="v">세로보기</button></div>'
-            f'<div class="bn" data-g="bn">{hz}</div><div class="bv" data-g="bv">{vt}</div></div>')
-
-
 def was_high(minutes=60):
     """최근 {minutes}분 안에 1,000ppm 이상이었던 기록이 있으면 True (= 환기 중이었음)"""
     since = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -370,7 +218,7 @@ TESTS = {
     "1": {"co2": 1150, "pm25": 12, "pm10": 25, "was_open": False, "name": "① 창문 5분 열기 (실내 1,150ppm · 바깥 초미세먼지 좋음 12)"},
     "2": {"co2": 1150, "pm25": 48, "pm10": 80, "was_open": False, "name": "② 복도 문만 짧게 (실내 1,150ppm · 바깥 초미세먼지 나쁨 48)"},
     "3": {"co2": 480, "pm25": 12, "pm10": 25, "was_open": True, "name": "③ 이제 닫기 (1,150ppm에서 환기 → 480ppm으로 내려옴)"},
-    "4": {"co2": 600, "pm25": 12, "pm10": 25, "was_open": False, "gas": 620, "gas_base": 180, "name": "④ 가스 감지 (가스센서 620 · 기준 400)"},
+    "4": {"co2": 600, "pm25": 12, "pm10": 25, "was_open": False, "gas": 620, "name": "④ 가스 감지 (가스센서 620 · 기준 400)"},
 }
 
 
@@ -520,7 +368,7 @@ CHART_LEGEND = ('<div class="lgbox"><div class="lgt">📖 그래프 읽는 법</
                 + _lg('<rect x="2" y="3" width="40" height="12" rx="2" fill="rgba(42,157,143,.35)"/>',
                       '<b>초록 띠</b> = 학교 기준 (초미세먼지는 15 이하)')
                 + _lg('<line x1="2" y1="9" x2="42" y2="9" stroke="#D64545" stroke-width="2" stroke-dasharray="4 4"/>',
-                      '<b>빨간 점선</b> = 경보 기준 (이산화탄소 1,000ppm · 가스 400)')
+                      '<b>빨간 점선</b> = 이산화탄소 1,000ppm')
                 + '</div></div>')
 
 SAT20 = 17.3   # 20℃ 공기가 품을 수 있는 최대 물의 양 (g/㎥)
@@ -612,316 +460,16 @@ def ai_panel(co2, temp, hum, air, wx, head):
                 f'</div>', unsafe_allow_html=True)
 
 
-# ───────── 화면 배치: 칸·구간·그래프를 바로 잡고 끌어서 순서 바꾸기 ─────────
-# 스트림릿에는 끌어 옮기기가 없어서, 화면에 작은 스크립트를 심어 CSS order로 보이는 순서만 바꾼다.
-# 바꾼 순서는 그 브라우저(localStorage)에 저장된다. 기본 순서는 아래 목록 순서.
-SECTIONS = ["judge", "ai", "now", "day", "map", "pattern"]
-TILES_H = ["co2", "temp", "hum", "gas", "pm"]   # 가로보기: 이산화탄소 크게, 나머지는 작은 것 → 큰 것
-TILES_V = ["temp", "hum", "co2", "gas", "pm"]   # 세로보기: 온도(움직임) → 물(18) → CO₂(44) → 부탄(58) → 먼지 알갱이
-
-DRAG_JS = r"""
-<script>
-(function () {
-  const P = window.parent, D = P.document;
-  // 이미 살아 있는 스크립트가 있으면 그대로 두고, 죽은 것(지워진 칸의 것)이면 정리하고 새로 시작
-  if (P.__awWin && P.__awWin !== window && !P.__awWin.closed) return;
-  try { P.__awOff && P.__awOff(); } catch (e) {}
-  P.__awWin = window;
-  let LS = null;
-  try { LS = P.localStorage; LS.getItem("x"); } catch (e) { LS = null; }
-  const css = D.createElement("style");
-  css.textContent = `
-    .aw-grip {position:absolute; top:6px; right:8px; z-index:5; width:26px; height:26px; border-radius:8px;
-      display:flex; align-items:center; justify-content:center; font-size:16px; line-height:1;
-      color:#9CA3AF; background:rgba(128,128,128,.12); cursor:grab; opacity:.35; touch-action:none;
-      user-select:none; transition:opacity .15s;}
-    .aw-item:hover > .aw-grip, .aw-grip:hover {opacity:1;}
-    @media (hover:none) {.aw-grip {opacity:.8;}}
-    .aw-item {position:relative;}
-    [data-g] > [data-k] {cursor:grab;}
-    .aw-drag {outline:2px dashed #8B5CF6; outline-offset:3px; opacity:.75;}
-    body.aw-dragging, body.aw-dragging * {cursor:grabbing !important; user-select:none !important;}`;
-  css.id = "aw-drag-css";
-  const old = D.getElementById("aw-drag-css");
-  if (old) old.remove();
-  D.head.appendChild(css);
-
-  const KEYED = [["sec", "aw_g_sec", "aw_sec_"], ["ch", "aw_g_ch", "aw_ch_"]];
-  function groups() {
-    const out = [];
-    D.querySelectorAll("[data-g]").forEach(g => out.push({
-      id: g.dataset.g, items: [...g.children].filter(c => c.dataset.k)
-        .map(c => ({k: c.dataset.k, el: c, inner: c}))}));
-    KEYED.forEach(([id, gk, pre]) => {
-      const g = D.querySelector(".st-key-" + gk);
-      if (!g) return;
-      const items = [];
-      g.querySelectorAll('[class*="st-key-' + pre + '"]').forEach(el => {
-        const c = [...el.classList].find(x => x.startsWith("st-key-" + pre));
-        if (!c) return;
-        let w = el;
-        while (w.parentElement && w.parentElement !== g) w = w.parentElement;
-        if (w.parentElement === g) items.push({k: c.slice(("st-key-" + pre).length), el: w, inner: el});
-      });
-      out.push({id, items});
-    });
-    return out;
-  }
-  function load(id, keys) {
-    let saved = [];
-    try { saved = JSON.parse((LS && LS.getItem("aw_" + id)) || "[]"); } catch (e) {}
-    const o = saved.filter(k => keys.includes(k));
-    keys.forEach(k => { if (!o.includes(k)) o.push(k); });
-    return o;
-  }
-  function apply() {
-    try { tagColors(); } catch (e) {}
-    let view = "h";
-    try { view = (LS && LS.getItem("aw_view")) || "h"; } catch (e) {}
-    D.querySelectorAll(".strip").forEach(el => { if (el.dataset.view !== view) el.dataset.view = view; });
-    groups().forEach(g => {
-      const order = load(g.id, g.items.map(i => i.k));
-      g.items.forEach(it => {
-        it.el.style.order = order.indexOf(it.k);
-        it.inner.classList.add("aw-item");
-        if (!it.inner.querySelector(":scope > .aw-grip")) {
-          const h = D.createElement("div");
-          h.className = "aw-grip"; h.textContent = "⠿"; h.title = "끌어서 자리 옮기기";
-          it.inner.appendChild(h);
-        }
-      });
-      if (g.id === "bn") g.items.forEach(it => {      // 맨 앞 칸을 크게
-        const first = order[0] === it.k;
-        it.el.classList.toggle("t1", first);
-        const n = it.el.querySelector(".n, .n1");
-        if (n) { n.classList.toggle("n1", first); n.classList.toggle("n", !first); }
-      });
-    });
-  }
-  let drag = null;
-  const onClick = e => {
-    const b = e.target.closest(".aw-vb");
-    if (!b) return;
-    try { LS && LS.setItem("aw_view", b.dataset.v); } catch (e2) {}
-    apply();
-  };
-  const onDown = e => {
-    const grip = e.target.closest(".aw-grip");
-    const tile = e.target.closest("[data-g] > [data-k]");
-    if (!grip && !(tile && e.pointerType === "mouse")) return;   // 터치는 손잡이로만 (화면 넘기기와 안 겹치게)
-    const host = grip ? grip.parentElement : tile;
-    for (const g of groups()) {
-      const it = g.items.find(i => i.inner === host || i.el === host);
-      if (it) {
-        drag = {g: g.id, k: it.k, el: it.el, x: e.clientX, y: e.clientY, on: false, last: null};
-        if (grip) e.preventDefault();
-        return;
-      }
-    }
-  };
-  const onMove = e => {
-    if (!drag) return;
-    if (!drag.on) {
-      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
-      drag.on = true; drag.el.classList.add("aw-drag"); D.body.classList.add("aw-dragging");
-    }
-    e.preventDefault();
-    const g = groups().find(x => x.id === drag.g);
-    if (!g) return;
-    for (const it of g.items) {
-      if (it.k === drag.k) continue;
-      const r = it.el.getBoundingClientRect();
-      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
-        if (drag.last === it.k) return;
-        drag.last = it.k;
-        const order = load(g.id, g.items.map(i => i.k)).filter(k => k !== drag.k);
-        order.splice(order.indexOf(it.k) + (load(g.id, g.items.map(i => i.k)).indexOf(drag.k) < load(g.id, g.items.map(i => i.k)).indexOf(it.k) ? 1 : 0), 0, drag.k);
-        try { LS && LS.setItem("aw_" + g.id, JSON.stringify(order)); } catch (e2) {}
-        apply();
-        return;
-      }
-    }
-    drag.last = null;
-  };
-  const end = () => {
-    if (drag) { drag.el.classList.remove("aw-drag"); D.body.classList.remove("aw-dragging"); }
-    if (drag && drag.on) D.addEventListener("click", ev => { ev.stopPropagation(); ev.preventDefault(); },
-                                            {capture: true, once: true});
-    drag = null;
-  };
-  D.addEventListener("click", onClick, true);
-  D.addEventListener("pointerdown", onDown, true);
-  D.addEventListener("pointermove", onMove, {passive: false});
-  D.addEventListener("pointerup", end, true);
-  D.addEventListener("pointercancel", end, true);
-  P.__awReset = () => {
-    try { Object.keys(LS).filter(k => k.startsWith("aw_")).forEach(k => LS.removeItem(k)); } catch (e) {}
-    apply();
-  };
-  // ───── 색 설정: 우클릭(또는 왼쪽 아래 🎨) → 같은 종류를 한 번에 바꾸기. 바꾼 것만 덮어쓰고 브라우저에 저장 ─────
-  const COLOR_GROUPS = [
-    ["good", "좋음 (초록)", "#16A34A"], ["warn", "주의 (주황)", "#D97706"], ["bad", "위험 (빨강)", "#DC2626"],
-    ["in", "실내 (점·막대·글씨)", "#F97316"], ["out", "외부 (점·막대·글씨)", "#3B82F6"],
-    ["num", "큰 숫자 (상태색 대신 한 색으로)", "#16A34A"], ["label", "칸 이름 글씨", "#6B7280"],
-    ["desc", "설명 글씨", "#6B7280"], ["barbg", "막대 바탕", "#D1D5DB"], ["band", "괜찮은 범위 띠", "#22C55E"],
-    ["limit", "경보 점선", "#DC2626"], ["cardline", "카드 테두리", "#E5E7EB"], ["cardbg", "카드 바탕", "#FFFFFF"],
-    ["btn", "버튼·손잡이", "#8B5CF6"]];
-  // 화면의 색은 스트림릿이 rgb(...)로 바꿔 그리므로, 색으로 역할 이름표(aw-fg-good 등)를 붙인 뒤 그 이름표로 바꾼다
-  const ROLE_HEX = {good: ["#16A34A"], warn: ["#D97706"], bad: ["#DC2626"], in: ["#F97316"], out: ["#3B82F6"]};
-  const LAMP_HEX = {good: ["#2A9D8F"], warn: ["#E08A00", "#D97706"], bad: ["#D64545", "#B91C1C"]};
-  const rgb = h => "rgb(" + [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)).join(", ") + ")";
-  const ROLE_RGB = {}, LAMP_RGB = {};
-  Object.entries(ROLE_HEX).forEach(([k, hs]) => hs.forEach(h => { ROLE_RGB[rgb(h)] = k; }));
-  Object.entries(LAMP_HEX).forEach(([k, hs]) => hs.forEach(h => { LAMP_RGB[rgb(h)] = k; }));
-  function tagColors() {
-    D.querySelectorAll(".stMain [style]").forEach(el => {
-      const st = el.style;
-      if (el.classList.contains("lamp")) {
-        const k = LAMP_RGB[st.backgroundColor];
-        if (k) el.classList.add("aw-lamp-" + k);
-        return;
-      }
-      const f = ROLE_RGB[st.color], b = ROLE_RGB[st.backgroundColor], d = ROLE_RGB[st.borderColor];
-      if (f) el.classList.add("aw-fg-" + f);
-      if (b) el.classList.add("aw-bg-" + b);
-      if (d) el.classList.add("aw-bd-" + d);
-    });
-  }
-  const stat = (c, r) => `.aw-fg-${r}{color:${c}!important}.aw-bd-${r}{border-color:${c}!important}` +
-    `.aw-bg-${r}{background:${c}!important}.lamp.aw-lamp-${r}{background:${c}!important}`;
-  const tone = (c, r) => `.aw-fg-${r}{color:${c}!important}.aw-bg-${r}{background:${c}!important}`;
-  const COLOR_CSS = {
-    good: c => stat(c, "good"),
-    warn: c => stat(c, "warn"),
-    bad: c => stat(c, "bad"),
-    in: c => tone(c, "in"),
-    out: c => tone(c, "out"),
-    num: c => `.bn .n,.bn .n1,.bv .n{color:${c}!important}`,
-    label: c => `.bn .lb,.bv .lb,.card .ct{color:${c}!important}`,
-    desc: c => `.bn .s,.bv .s,.card .cs,.sub2{color:${c}!important}`,
-    barbg: c => `.mb,.tr-r .ln{background:${c}!important}`,
-    band: c => `.mb .bd{background:${c}!important}.tr .ok{background:${c}33!important;border-color:${c}!important}` +
-      `.tr .oklab{color:${c}!important}`,
-    limit: c => `.mb .lm{border-color:${c}!important}`,
-    cardline: c => `.card,.bn .t,.bv .r{border-color:${c}!important}`,
-    cardbg: c => `.card,.bn .t,.bv .r{background:${c}!important}`,
-    btn: c => `.aw-vb{border-color:${c}!important}.strip[data-view="h"] .aw-vb[data-v="h"],` +
-      `.strip[data-view="v"] .aw-vb[data-v="v"]{color:${c}!important;background:${c}26!important}.aw-grip{color:${c}!important}`};
-  const loadColors = () => { try { return JSON.parse((LS && LS.getItem("aw_colors")) || "{}"); } catch (e) { return {}; } };
-  const saveColors = o => { try { LS && LS.setItem("aw_colors", JSON.stringify(o)); } catch (e) {} };
-  function applyColors() {
-    let el = D.getElementById("aw-color-css");
-    if (!el) { el = D.createElement("style"); el.id = "aw-color-css"; D.head.appendChild(el); }
-    const o = loadColors();
-    el.textContent = Object.entries(o).map(([k, v]) => COLOR_CSS[k] ? COLOR_CSS[k](v) : "").join("");
-  }
-  function closePanel() { const p = D.getElementById("aw-color-panel"); if (p) p.remove(); }
-  function openPanel() {
-    closePanel();
-    const o = loadColors();
-    const box = D.createElement("div");
-    box.id = "aw-color-panel";
-    box.style.cssText = "position:fixed;right:16px;top:70px;z-index:100000;width:300px;max-height:80vh;overflow:auto;" +
-      "background:#1F2937;color:#F9FAFB;border:1px solid #4B5563;border-radius:14px;padding:12px 14px;" +
-      "font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-family:inherit";
-    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
-      '<b style="font-size:15px">🎨 색 설정</b><button data-act="close" style="background:none;border:0;color:#9CA3AF;' +
-      'font-size:18px;cursor:pointer">✕</button></div><div style="color:#9CA3AF;font-size:11.5px;margin-bottom:8px">' +
-      '같은 종류는 한 번에 바뀌어요 · 이 브라우저에 저장돼요</div>' +
-      COLOR_GROUPS.map(([id, name, def]) => '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;' +
-        'border-top:1px solid #374151"><input type="color" data-id="' + id + '" value="' + (o[id] || def) + '" ' +
-        'style="width:34px;height:26px;border:0;background:none;padding:0;cursor:pointer">' +
-        '<span style="flex:1;' + (o[id] ? 'color:#FFF;font-weight:700' : 'color:#D1D5DB') + '">' + name + '</span>' +
-        (o[id] ? '<button data-reset="' + id + '" title="이 줄만 처음으로" style="background:none;border:0;color:#9CA3AF;' +
-          'cursor:pointer;font-size:14px">↺</button>' : '') + '</div>').join("") +
-      '<button data-act="all" style="margin-top:10px;width:100%;padding:7px;border-radius:8px;border:1px solid #6B7280;' +
-      'background:#374151;color:#F9FAFB;cursor:pointer">↺ 색 전부 처음으로</button>';
-    D.body.appendChild(box);
-    box.addEventListener("input", e => {
-      const id = e.target.dataset && e.target.dataset.id;
-      if (!id) return;
-      const c = loadColors(); c[id] = e.target.value; saveColors(c); applyColors();
-    });
-    box.addEventListener("change", () => openPanel());
-    box.addEventListener("click", e => {
-      const b = e.target.closest("button");
-      if (!b) return;
-      if (b.dataset.act === "close") return closePanel();
-      if (b.dataset.act === "all") { saveColors({}); applyColors(); return openPanel(); }
-      if (b.dataset.reset) { const c = loadColors(); delete c[b.dataset.reset]; saveColors(c); applyColors(); openPanel(); }
-    });
-  }
-  const onCtx = e => {
-    if (e.shiftKey) return;                      // Shift + 우클릭 = 원래 메뉴
-    if (e.target.closest("#aw-color-panel")) return;
-    e.preventDefault();
-    openPanel();
-  };
-  D.addEventListener("contextmenu", onCtx);
-  const oldBtn = D.getElementById("aw-color-btn");
-  if (oldBtn) oldBtn.remove();
-  const cbtn = D.createElement("button");
-  cbtn.id = "aw-color-btn"; cbtn.textContent = "🎨"; cbtn.title = "색 설정 (우클릭해도 열려요)";
-  cbtn.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:99999;width:38px;height:38px;border-radius:50%;" +
-    "border:1px solid rgba(128,128,128,.4);background:rgba(128,128,128,.15);font-size:18px;cursor:pointer;opacity:.7";
-  cbtn.addEventListener("click", () => (D.getElementById("aw-color-panel") ? closePanel() : openPanel()));
-  D.body.appendChild(cbtn);
-  applyColors();
-
-  let t = null;
-  const mo = new P.MutationObserver(() => { clearTimeout(t); t = setTimeout(apply, 120); });
-  mo.observe(D.body, {childList: true, subtree: true});
-  P.__awOff = () => {
-    D.removeEventListener("click", onClick, true);
-    D.removeEventListener("contextmenu", onCtx);
-    D.removeEventListener("pointerdown", onDown, true);
-    D.removeEventListener("pointermove", onMove, {passive: false});
-    D.removeEventListener("pointerup", end, true);
-    D.removeEventListener("pointercancel", end, true);
-    mo.disconnect();
-  };
-  apply();
-})();
-</script>
-"""
-
-
-def card_grid(gid, cards):
-    """비교 카드 여러 장을 한 덩어리 격자로 (끌어서 순서 바꾸기용)"""
-    return (f'<div class="cg" data-g="{gid}">'
-            + "".join(f'<div data-k="{k}">{html}</div>' for k, html in cards.items()) + "</div>")
-
-
-# ───────── 지금 값: 세 구간이 같이 쓰는 자료 (1분마다 새로) ─────────
-@st.cache_data(ttl=50, show_spinner=False)
-def latest_rows():
-    return get("latest?select=*&room_id=eq.1")
-
-
-@st.cache_data(ttl=50, show_spinner=False)
-def was_high_cached():
-    return was_high()
-
-
-@st.cache_data(ttl=600, show_spinner=False)
-def gas_clean(since_iso):
-    """최근 24시간 가스 기록 중 가장 낮은 값 = 깨끗한 공기 값으로 봄 (기록이 없으면 None)"""
+@st.fragment(run_every="60s")
+def now_panel():
     try:
-        rows = get("indoor?select=gas&room_id=eq.1&gas=not.is.null"
-                   f"&measured_at=gte.{since_iso.replace('+', '%2B')}&order=gas.asc&limit=1")
-        return rows[0]["gas"] if rows else None
+        rows = get("latest?select=*&room_id=eq.1")
     except Exception:
-        return None
-
-
-def now_state():
-    """(자료, 오류 글자). 시연 모드(?test=)도 여기서 처리"""
-    try:
-        rows = latest_rows()
-    except Exception:
-        return None, "자료를 불러오지 못했어요. 잠시 뒤 다시 시도해요."
+        st.error("자료를 불러오지 못했어요. 잠시 뒤 다시 시도해요.")
+        return
     if not rows:
-        return None, "아직 올라온 값이 없어요."
+        st.info("아직 올라온 값이 없어요.")
+        return
     r = rows[0]
     t = datetime.fromisoformat(r["measured_at"]).astimezone(KST)
     ago = int((datetime.now(KST) - t).total_seconds() // 60)
@@ -929,68 +477,35 @@ def now_state():
 
     case = TESTS.get(st.query_params.get("test", ""))
     if case:
-        r = dict(r, co2=case["co2"], gas=case.get("gas", r.get("gas")))
+        st.info(f"🧪 **시연 모드** — {case['name']}  \n실제 측정값이 아니라 시험용 값이에요. "
+                "주소 뒤의 `?test=` 를 지우면 실제 값으로 돌아가요.")
+        r = dict(r, co2=case["co2"])
         air = {"pm25": case["pm25"], "pm10": case["pm10"], "time": "시험값"}
         wx = dict(wx, rain=0) if wx else wx      # 시험 때는 비 조건을 빼고 미세먼지만 봄
         was_open = case["was_open"]
-        base = case.get("gas_base")
+        r = dict(r, gas=case.get("gas", r.get("gas")))
     else:
-        was_open = r["co2"] < OPEN_AT and was_high_cached()
-        since = (datetime.now(KST) - timedelta(hours=24)).replace(minute=0, second=0, microsecond=0)
-        base = gas_clean(since.isoformat())
+        was_open = r["co2"] < OPEN_AT and was_high()
 
-    gas_v = r.get("gas")   # MQ-2 가연성 가스 센서 (표에 gas 칸이 없거나 센서가 없으면 None)
-    if gas_v is not None and base is not None:
-        base = min(base, gas_v)
-    gp = gas_ppm(gas_v, base)
+    gas_v = r.get("gas")   # MQ-2 가스센서 (표에 gas 칸이 없거나 센서가 없으면 None)
     if gas_v is not None and gas_v >= GAS_ALARM:   # 가스는 공기 판단보다 먼저 (안전)
         color, head, sub = ("#B91C1C", "🚨 가스 감지 · 불씨 확인하고 창문 열기",
-                            f"가스센서 값이 {gas_v}로 기준 {GAS_ALARM}을 넘었어요"
-                            + (f" (LPG 기준 {ppm_text(gp)} 추정)" if gp is not None else "")
-                            + ". 가스레인지·라이터를 확인하고 창문을 열어 주세요.")
+                            f"가스센서 값이 {gas_v}로 기준 {GAS_ALARM}을 넘었어요. "
+                            "가스레인지·라이터를 확인하고 창문을 열어 주세요.")
     else:
         color, head, sub = judge(r["co2"], air, wx, was_open)
-    return dict(r=r, t=t, ago=ago, air=air, wx=wx, case=case, color=color, head=head, sub=sub,
-                gas=gas_v, gas_ppm=gp, gas_base=base), None
-
-
-@st.fragment(run_every="60s")
-def block_judge():
-    s, err = now_state()
-    if err:
-        st.info(err)
-        return
-    if s["case"]:
-        st.info(f"🧪 **시연 모드** — {s['case']['name']}  \n실제 측정값이 아니라 시험용 값이에요. "
-                "주소 뒤의 `?test=` 를 지우면 실제 값으로 돌아가요.")
-    st.markdown(f'<div class="lamp" style="background:{s["color"]}"><h2>{s["head"]}</h2><p>{s["sub"]}</p></div>',
+    st.markdown(f'<div class="lamp" style="background:{color}"><h2>{head}</h2><p>{sub}</p></div>',
                 unsafe_allow_html=True)
-    st.markdown(number_strip(s), unsafe_allow_html=True)
-    if s["ago"] >= 5:
-        st.warning(f"⚠️ {s['t']:%m월 %d일 %H:%M} 측정 · {s['ago']}분 동안 새 값이 없어요. "
-                   "라즈베리파이 연결을 확인해 주세요.")
+    ai_panel(r["co2"], r["temp"], r["hum"], air, wx, head)
 
-
-@st.fragment(run_every="60s")
-def block_ai():
-    s, err = now_state()
-    if err:
-        return
-    r = s["r"]
-    ai_panel(r["co2"], r["temp"], r["hum"], s["air"], s["wx"], s["head"])
-
-
-@st.fragment(run_every="60s")
-def block_now():
-    s, err = now_state()
-    if err:
-        st.info(err)
-        return
-    r, air, wx, gas_v, gp, t, ago = s["r"], s["air"], s["wx"], s["gas"], s["gas_ppm"], s["t"], s["ago"]
     ot_v = wx["temp"] if wx and wx["temp"] is not None else None
     ip = hum20(r["temp"], r["hum"])
     op = hum20(wx["temp"], wx["hum"]) if wx and wx["temp"] is not None and wx["hum"] is not None else None
     pv = air["pm25"] if air else None
+
+    when = f"{t:%m월 %d일 %H:%M} 측정"
+    if ago >= 5:
+        st.warning(f"⚠️ {when} · {ago}분 동안 새 값이 없어요. 라즈베리파이 연결을 확인해 주세요.")
 
     st.markdown("**지금 공기**")
     st.markdown('<div class="sub2">한 카드 안에서 외부와 실내를 같은 눈금으로 나란히 비교해요</div>' + LEGEND,
@@ -1003,56 +518,64 @@ def block_now():
     g, _ = pm25_grade(pv)
     v_pm = (g, GOOD if pv is not None and pv <= 15 else WARN if pv is not None and pv <= 35 else BAD) \
         if pv is not None else ("정보 없음", "#6B7280")
+    k1, k2 = st.columns(2)
+    k1.markdown(cmp_card(
+        "이산화탄소", v_co2, f"숨 쉬면 올라가요 · {OPEN_AT:,} 넘으면 창문 열기 · 외부는 보통 약 420",
+        track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
+              [("외부", "pt", 420, "약 420", True), ("실내", "pt", c, f"{c:,}", False)],
+              fmt=lambda x: f"{int(x):,}", diff=gap_text(c - 420, "", "약 "))),
+        unsafe_allow_html=True)
+    k2.markdown(cmp_card(
+        "온도", v_t, "난방 기준 18~20℃" + (f" · 외부와 {abs(tv - ot_v):.1f}℃ 차이" if ot_v is not None else ""),
+        track(-10, 30, 10, (18, 20), "난방 기준 18~20",
+              [("외부", "pt", ot_v, f"{ot_v:.1f}℃" if ot_v is not None else "정보 없음", False),
+               ("실내", "pt", tv, f"{tv:.1f}℃", False)],
+              diff=gap_text(tv - ot_v, "℃", digits=1) if ot_v is not None else None)),
+        unsafe_allow_html=True)
+    k3, k4 = st.columns(2)
+    k3.markdown(cmp_card(
+        "습도 (20℃로 맞춰 본 값)", v_h,
+        f"실내 {abs_hum(tv, r['hum']):.1f} g/㎥ · 상대습도 {r['hum']:.0f}% · 같은 온도로 맞춰야 바로 비교돼요",
+        track(0, 100, 20, (30, 80), "적정 30~80%",
+              [("외부", "pt", op, f"{op:.0f}%" if op is not None else "정보 없음", False),
+               ("실내", "pt", ip, f"{ip:.0f}%", False)], fmt=PCT,
+              diff=gap_text(ip - op, "%p") if op is not None else None)),
+        unsafe_allow_html=True)
     pm_sub = f"35 넘으면 창문 대신 복도 문만 짧게 · 미세먼지 {air['pm10'] if air and air['pm10'] is not None else '-'}"
     if air and air.get("old"):
         pm_sub += f" · {air['time'][-5:]} 값"
+    k4.markdown(cmp_card(
+        "초미세먼지", v_pm, pm_sub,
+        track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
+              [("외부", "pt", pv, f"{pv} ㎍/㎥" if pv is not None else "정보 없음", False),
+               ("실내", "none", None, "재지 않아요", True)])),
+        unsafe_allow_html=True)
 
-    cards = {
-        "co2": cmp_card(
-            "이산화탄소", v_co2, f"숨 쉬면 올라가요 · {OPEN_AT:,} 넘으면 창문 열기 · 외부는 보통 약 420",
-            track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
-                  [("외부", "pt", 420, "약 420", True), ("실내", "pt", c, f"{c:,}", False)],
-                  fmt=lambda x: f"{int(x):,}", diff=gap_text(c - 420, "", "약 "))),
-        "temp": cmp_card(
-            "온도", v_t, "난방 기준 18~20℃" + (f" · 외부와 {abs(tv - ot_v):.1f}℃ 차이" if ot_v is not None else ""),
-            track(-10, 30, 10, (18, 20), "난방 기준 18~20",
-                  [("외부", "pt", ot_v, f"{ot_v:.1f}℃" if ot_v is not None else "정보 없음", False),
-                   ("실내", "pt", tv, f"{tv:.1f}℃", False)],
-                  diff=gap_text(tv - ot_v, "℃", digits=1) if ot_v is not None else None)),
-        "hum": cmp_card(
-            "습도 (20℃로 맞춰 본 값)", v_h,
-            f"실내 {abs_hum(tv, r['hum']):.1f} g/㎥ · 상대습도 {r['hum']:.0f}% · 같은 온도로 맞춰야 바로 비교돼요",
-            track(0, 100, 20, (30, 80), "적정 30~80%",
-                  [("외부", "pt", op, f"{op:.0f}%" if op is not None else "정보 없음", False),
-                   ("실내", "pt", ip, f"{ip:.0f}%", False)], fmt=PCT,
-                  diff=gap_text(ip - op, "%p") if op is not None else None)),
-        "pm": cmp_card(
-            "초미세먼지", v_pm, pm_sub,
-            track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
-                  [("외부", "pt", pv, f"{pv} ㎍/㎥" if pv is not None else "정보 없음", False),
-                   ("실내", "none", None, "재지 않아요", True)])),
-    }
     if gas_v is not None:
         v_gas = ("감지!", BAD) if gas_v >= GAS_ALARM else ("정상", GOOD)
-        cards["gas"] = cmp_card(
-            "가연성 가스 (MQ-2 센서)", v_gas,
-            (f"영점 맞춘 값 {gas_pct(gas_v, s['gas_base'])[0]:.0f}% (깨끗한 공기 {s['gas_base']} = 0%, "
-             f"경보 {GAS_ALARM} = 100%) · 센서 {gas_v}" if gas_pct(gas_v, s["gas_base"])[1]
-             else f"센서 값 {gas_v} · {GAS_ALARM} 넘으면 경보 · 영점 맞추는 중")
-            + (f" · LPG 기준 {ppm_text(gp)} (추정)" if gp is not None and gp >= 200 else ""),
+        st.markdown(cmp_card(
+            "가스 (MQ-2 센서)", v_gas,
+            f"0~1023 센서 값 (ppm 아님) · 클수록 가스가 많아요 · {GAS_ALARM} 넘으면 경보",
             track(0, 1000, 200, (0, GAS_ALARM), f"정상 ~{GAS_ALARM}",
-                  [("실내", "pt", gas_v, f"{gas_v}", False)], fmt=lambda x: f"{int(x)}"))
-
-    st.markdown(card_grid("now", cards), unsafe_allow_html=True)
+                  [("실내", "pt", gas_v, f"{gas_v}", False)], fmt=lambda x: f"{int(x)}")),
+            unsafe_allow_html=True)
 
     src = []
     if air:
         src.append(f"에어코리아 {STATION} {air['time']}")
     if wx:
         src.append(f"기상청 초단기실황 {wx['time']}")
-    st.caption(f"🕒 실내 {t:%m월 %d일 %H:%M} 측정 · {max(ago, 0)}분 전" + (" · 외부 출처: " + " · ".join(src) if src else
+    st.caption(f"🕒 실내 {when} · {max(ago, 0)}분 전" + (" · 외부 출처: " + " · ".join(src) if src else
                " · 공공데이터 열쇠를 넣으면 외부 값이 나와요"))
 
+
+now_panel()
+
+st.divider()
+st.subheader("📈 하루 기록")
+
+today = datetime.now(KST).date()
+day = st.date_input("날짜", value=today, max_value=today, format="YYYY-MM-DD")
 
 
 SERIES = [  # 이름, 실내 열, 외부 열, 색, 기준 아래, 기준 위, 최소 눈금 폭
@@ -1060,7 +583,6 @@ SERIES = [  # 이름, 실내 열, 외부 열, 색, 기준 아래, 기준 위, �
     ("온도 (℃) · 실내 / 외부", "temp", "temp", "#E08A00", 18, 20, 2),
     ("절대습도 (g/㎥) · 공기 1㎥ 속 물의 양", "ah", "ah", "#2F6FB0", None, None, 1),
     ("외부 초미세먼지 (㎍/㎥)", None, "pm25", "#7B61C9", 0, 15, 10),
-    ("가연성 가스 (센서 값 0~1023 · 빨간 점선 = 경보 400)", "gas", None, "#C0392B", None, None, 100),
 ]
 GAP = {  # 실내·외부 차이 글자: 단위, 실내가 클 때, 외부가 클 때
     "temp": ("℃", "실내가 따뜻", "외부가 따뜻"),
@@ -1082,11 +604,10 @@ def combo_chart(df, out):
     """실내(실선)·바깥(점선)을 위아래로 붙인 한 덩어리 그래프 + 같이 움직이는 세로선"""
     hover = alt.selection_point(fields=["시각"], nearest=True, on="pointerover",
                                 empty=False, clear="pointerout", name="hover")
-    panels = [p for p in SERIES if (p[1] and p[1] in df and df[p[1]].notna().any())
-              or (not p[1] and not out.empty and out[p[2]].notna().any())]
+    panels = [p for p in SERIES if p[1] or (not out.empty and out[p[2]].notna().any())]
     rows = []
     for i, (name, col, oc, color, lo, hi, span) in enumerate(panels):
-        last = True   # 그래프마다 따로 옮길 수 있어서 시각 눈금은 모두에
+        last = i == len(panels) - 1
         has_out = oc is not None and not out.empty and out[oc].notna().any()
         vals = [df[col]] if col else []
         if has_out:
@@ -1094,8 +615,6 @@ def combo_chart(df, out):
         dom = fit(pd.concat(vals), span)
         if col == "co2" and dom[1] < OPEN_AT <= dom[1] * 1.15:
             dom[1] = OPEN_AT * 1.03
-        if col == "gas":   # 경보선이 늘 보이게
-            dom[1] = max(dom[1], GAS_ALARM * 1.08)
         x = alt.X("시각:T", title=None, axis=alt.Axis(
             format="%H:%M", grid=False, labels=last, ticks=last, domain=last))
         sc = alt.Scale(domain=dom, nice=False, zero=False)
@@ -1109,9 +628,6 @@ def combo_chart(df, out):
         if col == "co2" and dom[1] >= OPEN_AT:
             layers.append(base.mark_rule(strokeDash=[6, 4], color="#D64545").encode(
                 y=alt.YDatum(OPEN_AT, scale=sc, title=None, axis=yax)))
-        if col == "gas":
-            layers.append(base.mark_rule(strokeDash=[6, 4], color="#D64545").encode(
-                y=alt.YDatum(GAS_ALARM, scale=sc, title=None, axis=yax)))
         if has_out:   # 바깥 = 점선
             layers.append(alt.Chart(out).mark_line(
                 interpolate="monotone", strokeWidth=2.5 if not col else 2, color=color, clip=True,
@@ -1173,16 +689,14 @@ def combo_chart(df, out):
                           .transform_calculate(t=f"format(datum.o_{oc}, '.0f') + ' · ' + "
                                                  f"(datum.o_{oc} <= 15 ? '좋음' : datum.o_{oc} <= 35 ? '보통' : "
                                                  f"datum.o_{oc} <= 75 ? '나쁨' : '매우 나쁨')"))
-        if True:   # 마우스 올린 시각 (그래프마다)
+        if i == 0:
             layers.append(base.mark_text(align="left", dx=9, dy=-30, fontSize=12, color="#6B7280").encode(
                 y=hy, text=alt.Text("시각:T", format="%H:%M")).transform_filter(hover))
         rows.append(alt.layer(*layers).properties(
             width=640, height=150 if last else 140,
             title=alt.TitleParams(name, anchor="start", fontSize=14, color=color, offset=4)))
-    with st.container(key="aw_g_ch"):   # 그래프 한 장씩 끌어서 순서 바꾸기
-        for (name, col, oc, *_), row in zip(panels, rows):
-            with st.container(key=f"aw_ch_{col or oc}"):
-                st.altair_chart(row.configure_view(stroke=None), width="stretch")
+    chart = alt.vconcat(*rows, spacing=10).resolve_scale(x="shared").configure_view(stroke=None)
+    st.altair_chart(chart, width="stretch")
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -1266,7 +780,7 @@ def day_chart(day):
     start = datetime.combine(day, datetime.min.time(), KST)
     end = start + timedelta(days=1)
     try:
-        rows = get("indoor?select=measured_at,co2,temp,hum,gas&room_id=eq.1"
+        rows = get("indoor?select=measured_at,co2,temp,hum&room_id=eq.1"
                    f"&measured_at=gte.{start.isoformat().replace('+', '%2B')}"
                    f"&measured_at=lt.{end.isoformat().replace('+', '%2B')}"
                    "&order=measured_at.asc")
@@ -1279,7 +793,6 @@ def day_chart(day):
         return
     df["시각"] = pd.to_datetime(df["measured_at"]).dt.tz_convert(KST).dt.tz_localize(None)
     df["ah"] = [abs_hum(t, h) for t, h in zip(df.temp, df.hum)]
-    df["gas"] = pd.to_numeric(df["gas"], errors="coerce") if "gas" in df else float("nan")
     out = outdoor_rows(start, end)
     if not out.empty:   # 실내 각 시각에 그때의 외부 값(1시간 단위)을 붙임
         out = out.copy()
@@ -1318,58 +831,49 @@ def day_chart(day):
     bad_h = int((pm > 35).sum())
     v_pm = ("정보 없음", "#6B7280") if o_pm is None else ("하루 종일 좋음", GOOD) if o_pm[1] <= 15 \
         else ("창문 열어도 됨", GOOD) if bad_h == 0 else (f"나쁨 {bad_h}시간", WARN)
-    cards = {
-        "co2": cmp_card(
-            "이산화탄소", v_co2, f"최고 {cmax:,} ({peak_at:%H:%M}) · {OPEN_AT:,} 넘은 시간 {over_min}분",
-            track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
-                  [("외부", "none", None, "재지 않아요", True),
-                   ("실내", "rg", (cmin, cmax), f"{cmin:,} ~ {cmax:,}", False)], fmt=lambda x: f"{int(x):,}")),
-        "temp": cmp_card(
-            "온도", v_t, (f"외부는 {o_t[1] - o_t[0]:.1f}℃, " if o_t else "") + f"실내는 {it[1] - it[0]:.1f}℃ 오르내렸어요",
-            track(-10, 30, 10, (18, 20), "난방 기준 18~20",
-                  [("외부", "rg", o_t, f"{o_t[0]:.1f} ~ {o_t[1]:.1f}℃" if o_t else "기록 없음", False),
-                   ("실내", "rg", it, f"{it[0]:.1f} ~ {it[1]:.1f}℃", False)])),
-        "hum": cmp_card(
-            "습도 (20℃로 맞춰 본 값)", v_h,
-            (f"외부 {o_h[0]:.0f}~{o_h[1]:.0f}% · " if o_h else "") + f"실내 {ih[0]:.0f}~{ih[1]:.0f}% "
-            f"({df.ah.min():.1f}~{df.ah.max():.1f} g/㎥)",
-            track(0, 100, 20, (30, 80), "적정 30~80%",
-                  [("외부", "rg", o_h, f"{o_h[0]:.0f} ~ {o_h[1]:.0f}%" if o_h else "기록 없음", False),
-                   ("실내", "rg", ih, f"{ih[0]:.0f} ~ {ih[1]:.0f}%", False)], fmt=PCT)),
-        "pm": cmp_card(
-            "초미세먼지", v_pm, f"창문 못 여는 시간(35 넘음) {bad_h}시간" if o_pm else "이 날 외부 기록이 없어요",
-            track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
-                  [("외부", "rg", o_pm, f"{o_pm[0]:.0f} ~ {o_pm[1]:.0f}" if o_pm else "기록 없음", False),
-                   ("실내", "none", None, "재지 않아요", True)])),
-    }
-    gs = df["gas"].dropna()
-    if len(gs):
-        gmin, gmax = int(gs.min()), int(gs.max())
-        n_alarm = int((gs >= GAS_ALARM).sum())
-        g_at = df.loc[df["gas"].idxmax(), "시각"]
-        v_g = ("하루 종일 정상", GOOD) if gmax < GAS_ALARM else (f"경보 {n_alarm}번", BAD)
-        gp = ppm_text(gas_ppm(gmax, gmin))
-        cards["gas"] = cmp_card(
-            "가연성 가스", v_g,
-            f"최고 {gmax} ({g_at:%H:%M})" + (f" · LPG 기준 {gp} (추정)" if gp else "") + f" · {GAS_ALARM} 넘으면 경보",
-            track(0, 1000, 200, (0, GAS_ALARM), f"정상 ~{GAS_ALARM}",
-                  [("실내", "rg", (gmin, gmax), f"{gmin} ~ {gmax}", False)], fmt=lambda x: f"{int(x)}"))
-    st.markdown(card_grid("day", cards), unsafe_allow_html=True)
+    k1, k2 = st.columns(2)
+    k1.markdown(cmp_card(
+        "이산화탄소", v_co2, f"최고 {cmax:,} ({peak_at:%H:%M}) · {OPEN_AT:,} 넘은 시간 {over_min}분",
+        track(400, 1600, 200, (400, OPEN_AT), f"괜찮음 ~{OPEN_AT:,}",
+              [("외부", "none", None, "재지 않아요", True),
+               ("실내", "rg", (cmin, cmax), f"{cmin:,} ~ {cmax:,}", False)], fmt=lambda x: f"{int(x):,}")),
+        unsafe_allow_html=True)
+    k2.markdown(cmp_card(
+        "온도", v_t, (f"외부는 {o_t[1] - o_t[0]:.1f}℃, " if o_t else "") + f"실내는 {it[1] - it[0]:.1f}℃ 오르내렸어요",
+        track(-10, 30, 10, (18, 20), "난방 기준 18~20",
+              [("외부", "rg", o_t, f"{o_t[0]:.1f} ~ {o_t[1]:.1f}℃" if o_t else "기록 없음", False),
+               ("실내", "rg", it, f"{it[0]:.1f} ~ {it[1]:.1f}℃", False)])), unsafe_allow_html=True)
+    k3, k4 = st.columns(2)
+    k3.markdown(cmp_card(
+        "습도 (20℃로 맞춰 본 값)", v_h,
+        (f"외부 {o_h[0]:.0f}~{o_h[1]:.0f}% · " if o_h else "") + f"실내 {ih[0]:.0f}~{ih[1]:.0f}% "
+        f"({df.ah.min():.1f}~{df.ah.max():.1f} g/㎥)",
+        track(0, 100, 20, (30, 80), "적정 30~80%",
+              [("외부", "rg", o_h, f"{o_h[0]:.0f} ~ {o_h[1]:.0f}%" if o_h else "기록 없음", False),
+               ("실내", "rg", ih, f"{ih[0]:.0f} ~ {ih[1]:.0f}%", False)], fmt=PCT)), unsafe_allow_html=True)
+    k4.markdown(cmp_card(
+        "초미세먼지", v_pm, f"창문 못 여는 시간(35 넘음) {bad_h}시간" if o_pm else "이 날 외부 기록이 없어요",
+        track(0, 80, 10, (0, 35), "창문 열어도 됨 ~35",
+              [("외부", "rg", o_pm, f"{o_pm[0]:.0f} ~ {o_pm[1]:.0f}" if o_pm else "기록 없음", False),
+               ("실내", "none", None, "재지 않아요", True)])),
+        unsafe_allow_html=True)
     st.caption("💡 주황 막대가 초록 칸 안에 들어와 있으면 그날 강의실은 괜찮았다는 뜻이에요.")
 
     st.markdown(CHART_LEGEND, unsafe_allow_html=True)
     combo_chart(df, out)
     st.caption("외부 값은 기상청·에어코리아 1시간마다 · 지난 날짜 온도·습도는 기상청 대전 관측소  \n"
-               "마우스(손가락)를 그래프에 올리면 그 시각의 값이 보여요 · ⠿ 손잡이를 끌면 그래프 순서가 바뀌어요.  \n"
+               "마우스(손가락)를 그래프에 올리면 그 시각의 값이 한 번에 보여요.  \n"
                "절대습도 = 공기 1㎥에 든 물의 양. 온도가 달라도 실내·외부를 바로 비교할 수 있어요 "
                "(겨울엔 외부 %가 높아 보여도 물은 더 적어요)")
 
     with st.expander("표로 보기"):
-        st.dataframe(df[["시각", "co2", "temp", "hum", "ah", "gas"]].round({"ah": 1}).rename(
+        st.dataframe(df[["시각", "co2", "temp", "hum", "ah"]].round({"ah": 1}).rename(
             columns={"co2": "이산화탄소(ppm)", "temp": "실내 온도(℃)", "hum": "실내 습도(%)",
-                     "ah": "절대습도(g/㎥)", "gas": "가연성 가스(0~1023)"}),
+                     "ah": "절대습도(g/㎥)"}),
             hide_index=True, width="stretch")
 
+
+day_chart(day)
 
 
 # ───────── 요일·시간 패턴: 언제 답답해지나 ─────────
@@ -1501,39 +1005,15 @@ def map_panel():
                "🟡 지난 날짜 온도·습도(대전 관측소)  \n점에 마우스를 올리면 지금 값이 나와요 · 확대·이동할 수 있어요")
 
 
-# ───────── 화면 그리기 (보이는 순서는 끌어서 바꿀 수 있음) ─────────
-with st.container(key="aw_g_sec"):
-    for sid in SECTIONS:
-        with st.container(key=f"aw_sec_{sid}"):
-            if sid in ("day", "map", "pattern"):
-                st.divider()
-            if sid == "judge":
-                block_judge()
-            elif sid == "ai":
-                block_ai()
-            elif sid == "now":
-                block_now()
-            elif sid == "day":
-                st.subheader("📈 하루 기록")
-                today = datetime.now(KST).date()
-                day = st.date_input("날짜", value=today, max_value=today, format="YYYY-MM-DD")
-                day_chart(day)
-            elif sid == "map":
-                st.subheader("📍 어디서 잰 값인가요")
-                map_panel()
-            elif sid == "pattern":
-                st.subheader("🗓️ 언제 답답해지나 — 요일·시간 패턴")
-                pattern_panel()
+st.divider()
+st.subheader("📍 어디서 잰 값인가요")
+map_panel()
+
+st.divider()
+st.subheader("🗓️ 언제 답답해지나 — 요일·시간 패턴")
+pattern_panel()
 
 st.divider()
 st.caption("기준: 학교보건법 시행규칙 — 이산화탄소 1,000ppm 이하, 난방 온도 18\\~20℃, 습도 30\\~80%  \n"
            "외부 공기: 공공데이터포털 — 한국환경공단 에어코리아, 기상청 초단기실황  \n"
-           "만든 사람: 충북도립대학교 AI산업학과 컴퓨터드론전공 임건호  \n"
-           "⠿ 칸·구간·그래프는 마우스로 잡고 끌면 자리가 바뀌어요 (휴대폰은 ⠿ 손잡이를 꾹 눌러 끌기)  \n"
-           "🎨 화면에서 우클릭(또는 왼쪽 아래 🎨)하면 색을 종류별로 한 번에 바꿀 수 있어요 · Shift+우클릭은 원래 메뉴")
-components.html(DRAG_JS, height=0)
-if st.button("↺ 배치 처음으로"):
-    st.session_state["aw_reset"] = st.session_state.get("aw_reset", 0) + 1
-if st.session_state.get("aw_reset"):   # 누를 때마다 내용이 바뀌어 한 번씩 실행됨
-    components.html(f"<script>window.parent.__awReset && window.parent.__awReset();</script>"
-                    f"<!-- {st.session_state['aw_reset']} -->", height=0)
+           "만든 사람: 충북도립대학교 AI산업학과 컴퓨터드론전공 임건호")
