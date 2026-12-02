@@ -257,6 +257,17 @@ def gas_ppm(raw, base):
     return 10 ** ((math.log10(ratio) - y) / m + x)
 
 
+def gas_pct(raw, base):
+    """영점 맞춘 가스 %: 깨끗한 공기 값 = 0%, 경보 기준(GAS_ALARM) = 100%.
+    MQ-2는 깨끗한 공기에서도 바닥값(약 120)이 있어서 그대로 나누면 깨끗해도 30%처럼 보인다.
+    깨끗한 공기 값을 아직 모르면 바닥값 포함 비율로 (영점 전)"""
+    if raw is None:
+        return None, False
+    if base is not None and base < GAS_ALARM:
+        return max(0.0, (raw - base) / (GAS_ALARM - base) * 100), True
+    return raw / GAS_ALARM * 100, False
+
+
 def ppm_text(p):
     if p is None:
         return None
@@ -306,12 +317,14 @@ def number_strip(s):
     if gas is None:
         t["gas"] = ("가연성 가스", "-", "", N, "센서 값 없음", "")
     else:
-        pct = gas / GAS_ALARM * 100       # 경보 기준의 몇 %인지 (100% 넘으면 경보)
-        g_col = G if pct < 75 else W if pct < 100 else B
+        pct, zeroed = gas_pct(gas, s["gas_base"])   # 깨끗한 공기 0% → 경보 기준 100%
+        g_col = G if pct < 50 else W if gas < GAS_ALARM else B
         extra = ""
         if gp is not None and gp >= 200:
             extra = " · LPG 기준 " + ("1만 ppm 넘음" if gp > 10000 else f"약 {gp:,.0f}ppm") + " (추정)"
-        g_sub = ("경보! " if pct >= 100 else "") + f"경보 기준({GAS_ALARM})의 {pct:.0f}% · 100% 넘으면 경보" + extra
+        g_sub = (("경보! " if gas >= GAS_ALARM else "")
+                 + (f"깨끗한 공기 0% → 경보 100% · 센서 {gas}" if zeroed
+                    else f"영점 맞추는 중 (깨끗한 공기 기록 모으는 중) · 센서 {gas}") + extra)
         t["gas"] = ("가연성 가스", f"{pct:.0f}", "%", g_col, g_sub,
                     mini_bar(pct, 0, 150, (0, 100), g_col, lim=100))
 
@@ -826,7 +839,7 @@ def now_state():
     else:
         color, head, sub = judge(r["co2"], air, wx, was_open)
     return dict(r=r, t=t, ago=ago, air=air, wx=wx, case=case, color=color, head=head, sub=sub,
-                gas=gas_v, gas_ppm=gp), None
+                gas=gas_v, gas_ppm=gp, gas_base=base), None
 
 
 @st.fragment(run_every="60s")
@@ -911,7 +924,9 @@ def block_now():
         v_gas = ("감지!", BAD) if gas_v >= GAS_ALARM else ("정상", GOOD)
         cards["gas"] = cmp_card(
             "가연성 가스 (MQ-2 센서)", v_gas,
-            f"센서 값 {gas_v} = 경보 기준({GAS_ALARM})의 {gas_v / GAS_ALARM * 100:.0f}% · 100% 넘으면 경보"
+            (f"영점 맞춘 값 {gas_pct(gas_v, s['gas_base'])[0]:.0f}% (깨끗한 공기 {s['gas_base']} = 0%, "
+             f"경보 {GAS_ALARM} = 100%) · 센서 {gas_v}" if gas_pct(gas_v, s["gas_base"])[1]
+             else f"센서 값 {gas_v} · {GAS_ALARM} 넘으면 경보 · 영점 맞추는 중")
             + (f" · LPG 기준 {ppm_text(gp)} (추정)" if gp is not None and gp >= 200 else ""),
             track(0, 1000, 200, (0, GAS_ALARM), f"정상 ~{GAS_ALARM}",
                   [("실내", "pt", gas_v, f"{gas_v}", False)], fmt=lambda x: f"{int(x)}"))
