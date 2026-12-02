@@ -113,6 +113,7 @@ def cloud(table, rows, conflict):
 arduino = None
 gas = None          # 아두이노가 보낸 가장 최근 가스 값 (MQ-2, 0~1023)
 gas_at = 0          # 그 값을 받은 시각
+gas_peak = None     # 지난번 올린 뒤 가장 높았던 가스 값 (라이터처럼 잠깐 뿜어도 웹에 꼭 찍히게)
 arduino_buf = ""    # 아두이노가 보낸 글자를 줄바꿈까지 모아 두는 곳
 
 
@@ -141,7 +142,7 @@ def to_arduino(co2):
 
 def from_arduino():
     """아두이노가 보낸 줄 중 "GAS 312" 를 찾아 가스 값으로 저장. 없거나 실패해도 멈추지 않는다."""
-    global gas, gas_at, arduino_buf
+    global gas, gas_at, gas_peak, arduino_buf
     if arduino is None:
         return
     try:
@@ -152,6 +153,7 @@ def from_arduino():
                 parts = line.strip().split()
                 if len(parts) == 2 and parts[0] == "GAS" and parts[1].isdigit():
                     gas, gas_at = int(parts[1]), time.time()
+                    gas_peak = gas if gas_peak is None else max(gas_peak, gas)
     except Exception as e:
         print("아두이노 읽기 실패:", e, flush=True)
 
@@ -162,8 +164,8 @@ def gas_now():
 
 
 def cloud_with_gas(table, row, conflict):
-    """가스 값을 붙여 올리고, 표에 gas 칸이 아직 없어서 실패하면 가스 없이 다시 올린다."""
-    g = gas_now()
+    """가스 값(지난번 올린 뒤 최고값)을 붙여 올리고, 표에 gas 칸이 없어서 실패하면 가스 없이 다시 올린다."""
+    g = gas_peak if gas_now() is not None else None
     if g is not None and cloud(table, [dict(row, gas=g)], conflict):
         return True
     return cloud(table, [row], conflict)
@@ -239,5 +241,6 @@ while True:
             cloud_with_gas("latest", {"room_id": ROOM_ID, "measured_at": when,
                                       "co2": co2, "temp": temp, "hum": hum}, "room_id")
             last_live = stamp
+            gas_peak = gas_now()   # 올렸으니 최고값을 지금 값부터 다시 셈
 
     time.sleep(1)
