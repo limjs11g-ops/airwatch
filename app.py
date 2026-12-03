@@ -21,8 +21,9 @@ ROOM = "정보관 401호"
 STATION = "옥천읍"      # 에어코리아 측정소
 NX, NY = 71, 99         # 기상청 격자 — 정보관 좌표로 계산한 칸 (충북 옥천읍)
 
-OPEN_AT = 1000   # 이 이상이면 열기 (학교보건법 기준)
-WARN_AT = 800    # 이 이상이면 곧 환기
+LAW_AT = 1000    # 학교보건법 기준 (넘으면 안 되는 선)
+OPEN_AT = 700    # 이 이상이면 환기 권고 (학교 기준보다 미리)
+WARN_AT = 600    # 이 이상이면 곧 환기
 CLOSE_AT = 500   # 연 뒤 이 아래로 내려오면 닫기 (바깥 공기 약 420ppm)
 GAS_ALARM = 400  # MQ-2 가스센서 경보 기준 (0~1023 센서 지수, 아두이노와 같은 값)
 
@@ -225,11 +226,13 @@ def judge(co2, air, wx, was_open=False):
         if bad_air or rain:
             why = f"바깥 초미세먼지가 나빠요({air['pm25']}㎍/㎥)" if bad_air else "바깥에 비나 눈이 와요"
             return ("#D97706", "🟠 복도 문만 짧게",
-                    f"이산화탄소가 {OPEN_AT:,}ppm을 넘었는데 {why}. "
+                    f"이산화탄소가 {co2:,}ppm이에요({OPEN_AT:,}부터 환기 권고). {why}. "
                     "창문 대신 복도 쪽 문을 잠깐 열어 주세요.")
         tip = " 바깥이 추우니 크게 열고 5분 안에 닫아요." if cold else ""
         return ("#D64545", "🔴 창문 5분 열기",
-                f"이산화탄소가 학교 기준 {OPEN_AT:,}ppm을 넘었어요. 바깥 공기는 괜찮아요.{tip}")
+                (f"이산화탄소가 학교 기준 {LAW_AT:,}ppm을 넘었어요." if co2 >= LAW_AT else
+                 f"이산화탄소가 {co2:,}ppm이에요. 학교 기준 {LAW_AT:,}이 되기 전에 미리 바꿔 주세요.")
+                + f" 바깥 공기는 괜찮아요.{tip}")
     if was_open and co2 < CLOSE_AT:
         return ("#2F6FB0", "🔵 이제 닫기",
                 f"환기 뒤 {CLOSE_AT:,}ppm 아래로 내려왔어요. 닫아서 냉난방 열을 아껴요.")
@@ -237,7 +240,7 @@ def judge(co2, air, wx, was_open=False):
         return ("#5B8DB8", "🪟 환기 중 · 조금 더 열어 두세요",
                 f"공기가 바뀌고 있어요. {CLOSE_AT:,}ppm 아래로 내려가면 닫으라고 알려 드릴게요.")
     if co2 >= WARN_AT:
-        return "#E08A00", "🟡 곧 환기가 필요해요", f"{OPEN_AT:,}ppm에 가까워지고 있어요. 쉬는 시간에 열어 주세요."
+        return "#E08A00", "🟡 곧 환기가 필요해요", f"{OPEN_AT:,}ppm(환기 권고)에 가까워지고 있어요. 쉬는 시간에 열어 주세요."
     return "#2A9D8F", "🟢 공기 좋음 · 닫아 두세요", f"{WARN_AT:,}ppm 아래예요. 닫아 두면 냉난방 열을 아낄 수 있어요."
 
 
@@ -309,7 +312,7 @@ def number_strip(s):
     t["hum"] = ("실내 습도", f"{hum:.0f}", "%", h_col, h_sub, mini_bar(hum, 0, 100, (30, 80), h_col))
 
     c_col = G if co2 < WARN_AT else W if co2 < OPEN_AT else B
-    c_sub = (f"기준 {OPEN_AT:,} 넘음" if co2 >= OPEN_AT else f"곧 환기 ({WARN_AT}↑)" if co2 >= WARN_AT
+    c_sub = (f"학교 기준 {LAW_AT:,} 넘음" if co2 >= LAW_AT else f"환기 권고 ({OPEN_AT}↑)" if co2 >= OPEN_AT else f"곧 환기 ({WARN_AT}↑)" if co2 >= WARN_AT
              else f"좋음 · {OPEN_AT:,} 넘으면 창문 열기")
     t["co2"] = ("이산화탄소", f"{co2:,}", "ppm", c_col, f"{c_sub} · 바깥(약 420)의 {co2 / 420:.1f}배",
                 mini_bar(co2, 400, 1600, (400, OPEN_AT), c_col, lim=OPEN_AT))
@@ -356,7 +359,7 @@ def number_strip(s):
 
 
 def was_high(minutes=60):
-    """최근 {minutes}분 안에 1,000ppm 이상이었던 기록이 있으면 True (= 환기 중이었음)"""
+    """최근 {minutes}분 안에 환기 권고(OPEN_AT) 이상이었던 기록이 있으면 True (= 환기 중이었음)"""
     since = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         rows = get(f"indoor?select=co2&room_id=eq.1&measured_at=gte.{since}&co2=gte.{OPEN_AT}&limit=1")
@@ -520,7 +523,7 @@ CHART_LEGEND = ('<div class="lgbox"><div class="lgt">📖 그래프 읽는 법</
                 + _lg('<rect x="2" y="3" width="40" height="12" rx="2" fill="rgba(42,157,143,.35)"/>',
                       '<b>초록 띠</b> = 학교 기준 (초미세먼지는 15 이하)')
                 + _lg('<line x1="2" y1="9" x2="42" y2="9" stroke="#D64545" stroke-width="2" stroke-dasharray="4 4"/>',
-                      '<b>빨간 점선</b> = 경보 기준 (이산화탄소 1,000ppm · 가스 400)')
+                      f'<b>빨간 점선</b> = 경보 기준 (이산화탄소 환기 권고 {OPEN_AT:,}ppm · 가스 400)')
                 + '</div></div>')
 
 SAT20 = 17.3   # 20℃ 공기가 품을 수 있는 최대 물의 양 (g/㎥)
@@ -572,7 +575,7 @@ def ai_brief(facts):
 
 
 def ai_panel(co2, temp, hum, air, wx, head):
-    facts = [f"판단: {head}", f"실내 이산화탄소 {co2:,}ppm (1,000 넘으면 환기, 800 넘으면 곧 환기)",
+    facts = [f"판단: {head}", f"실내 이산화탄소 {co2:,}ppm ({OPEN_AT:,} 넘으면 환기 권고, {WARN_AT} 넘으면 곧 환기, 학교 기준 {LAW_AT:,})",
              f"실내 온도 {temp:.1f}℃ (난방 기준 18~20℃)", f"실내 상대습도 {hum:.0f}% (기준 30~80%)"]
     if wx and wx.get("temp") is not None:
         facts.append(f"바깥 온도 {wx['temp']:.1f}℃")
@@ -1416,7 +1419,7 @@ def pattern_panel():
     a, b, c = st.columns(3)
     a.metric("가장 답답한 때", f"{worst['요일']} {int(worst['시'])}시",
              help=f"평균 {int(worst['평균']):,}ppm · 최고 {int(worst['최고']):,}ppm")
-    b.metric("평균이 1,000ppm 넘는 칸", f"{len(over)}칸", help="요일 × 시간 칸 중 평균이 학교 기준을 넘는 칸")
+    b.metric(f"평균이 {OPEN_AT:,}ppm 넘는 칸", f"{len(over)}칸", help="요일 × 시간 칸 중 평균이 환기 권고 기준을 넘는 칸")
     c.metric("분석한 기록", f"{n_days}일 · {len(df):,}개", help="최근 4주")
 
     base = alt.Chart(g).encode(
@@ -1526,7 +1529,7 @@ with st.container(key="aw_g_sec"):
                 pattern_panel()
 
 st.divider()
-st.caption("기준: 학교보건법 시행규칙 — 이산화탄소 1,000ppm 이하, 난방 온도 18\\~20℃, 습도 30\\~80%  \n"
+st.caption("기준: 학교보건법 시행규칙 — 이산화탄소 1,000ppm 이하, 난방 온도 18\\~20℃, 습도 30\\~80% · AirWatch는 700ppm부터 미리 환기 권고  \n"
            "외부 공기: 공공데이터포털 — 한국환경공단 에어코리아, 기상청 초단기실황  \n"
            "만든 사람: 충북도립대학교 AI산업학과 컴퓨터드론전공 임건호  \n"
            "⠿ 칸·구간·그래프는 마우스로 잡고 끌면 자리가 바뀌어요 (휴대폰은 ⠿ 손잡이를 꾹 눌러 끌기)  \n"
