@@ -900,9 +900,18 @@ def card_grid(gid, cards):
 
 
 # ───────── 지금 값: 세 구간이 같이 쓰는 자료 (1분마다 새로) ─────────
-@st.cache_data(ttl=50, show_spinner=False)
+@st.cache_data(ttl=5, show_spinner=False)
 def latest_rows():
     return get("latest?select=*&room_id=eq.1")
+
+
+HIGH_MEMORY_MIN = 20   # 800을 넘었다가 이 시간 안에 내려오면 "환기 중"으로 봄
+
+
+@st.cache_resource
+def high_memory():
+    """웹 서버가 켜져 있는 동안 '800을 넘은 마지막 때'를 기억하는 칸 (모든 화면이 같이 씀)"""
+    return {"at": None}
 
 
 @st.cache_data(ttl=50, show_spinner=False)
@@ -942,7 +951,11 @@ def now_state():
         was_open = case["was_open"]
         base = case.get("gas_base")
     else:
-        was_open = r["co2"] < OPEN_AT and was_high_cached()
+        mem = high_memory()   # 10초마다 들어오는 지금 값을 보고, 800을 넘은 마지막 때를 기억
+        if r["co2"] >= OPEN_AT:
+            mem["at"] = datetime.now(KST)
+        recent = mem["at"] is not None and datetime.now(KST) - mem["at"] < timedelta(minutes=HIGH_MEMORY_MIN)
+        was_open = r["co2"] < OPEN_AT and (recent or was_high_cached())
         since = (datetime.now(KST) - timedelta(hours=24)).replace(minute=0, second=0, microsecond=0)
         base = gas_clean(since.isoformat())
 
@@ -961,7 +974,7 @@ def now_state():
                 gas=gas_v, gas_ppm=gp, gas_base=base), None
 
 
-@st.fragment(run_every="60s")
+@st.fragment(run_every="10s")
 def block_judge():
     s, err = now_state()
     if err:
@@ -987,7 +1000,7 @@ def block_ai():
     ai_panel(r["co2"], r["temp"], r["hum"], s["air"], s["wx"], s["head"])
 
 
-@st.fragment(run_every="60s")
+@st.fragment(run_every="10s")
 def block_now():
     s, err = now_state()
     if err:
