@@ -919,11 +919,15 @@ def was_high_cached():
     return was_high()
 
 
+GAS_DEFAULT_CLEAN = 120   # 12/7까지 실측한 깨끗한 공기 값 (약 120)
+GAS_MIN_VALID = 50   # MQ-2가 전기를 받으면 깨끗한 공기에서도 약 100 안팎. 이보다 낮으면 선 빠짐으로 보고 영점에서 뺌
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def gas_clean(since_iso):
     """최근 24시간 가스 기록 중 가장 낮은 값 = 깨끗한 공기 값으로 봄 (기록이 없으면 None)"""
     try:
-        rows = get("indoor?select=gas&room_id=eq.1&gas=not.is.null"
+        rows = get(f"indoor?select=gas&room_id=eq.1&gas=gte.{GAS_MIN_VALID}"
                    f"&measured_at=gte.{since_iso.replace('+', '%2B')}&order=gas.asc&limit=1")
         return rows[0]["gas"] if rows else None
     except Exception:
@@ -960,7 +964,9 @@ def now_state():
         base = gas_clean(since.isoformat())
 
     gas_v = r.get("gas")   # MQ-2 가연성 가스 센서 (표에 gas 칸이 없거나 센서가 없으면 None)
-    if gas_v is not None and base is not None:
+    if gas_v is not None and gas_v >= GAS_MIN_VALID:
+        if base is None:
+            base = GAS_DEFAULT_CLEAN   # 24시간 안에 믿을 만한 깨끗한 값이 없으면 평소 값으로
         base = min(base, gas_v)
     gp = gas_ppm(gas_v, base)
     if gas_v is not None and gas_v >= GAS_ALARM:   # 가스는 공기 판단보다 먼저 (안전)
