@@ -25,7 +25,7 @@ LAW_AT = 1000    # 학교보건법 기준 (넘으면 안 되는 선)
 OPEN_AT = 800    # 이 이상이면 환기 (학교 기준 1,000보다 미리)
 WARN_AT = 600    # 이 이상이면 곧 환기 (599까지 좋음)
 CLOSE_AT = 500   # 연 뒤 이 아래로 내려오면 닫기 (바깥 공기 약 420ppm)
-GAS_ALARM = 400  # MQ-2 가스센서 경보 기준 (0~1023 센서 지수, 아두이노와 같은 값)
+GAS_ALARM = 650  # MQ-2 가스센서 경보 기준 (0~1023 센서 지수, 아두이노와 같은 값)
 
 st.set_page_config(page_title=f"{ROOM} 공기 현황", page_icon="🪟", layout="centered")
 st.markdown("""
